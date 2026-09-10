@@ -145,7 +145,7 @@ MDBook-binder/
     ├── test_theme.py             # 색상 테마 프리셋 + book.yaml/--color 연동 (8건)
     ├── test_pdf_book.py          # PDF 페이지 경계 계산 + 상호참조·누락 이미지 처리 (32건)
     ├── test_pdf_import.py        # 컬럼/표/불릿/이미지 추출 + 헤딩 감지 + 코드 블록 감지 (104건)
-    ├── test_render.py            # md_to_html 블록 보호·콜아웃·표 렌더링 (13건)
+    ├── test_render.py            # md_to_html 블록 보호·콜아웃·표 렌더링 (14건)
     ├── test_translation.py       # 청크 분할·블록 보호·k2e/e2k 검증·재시도·resume (95건)
     └── test_server.py            # 웹 에디터 Flask API (12건)
 ```
@@ -678,7 +678,7 @@ mdbook-binder build html ~/corpus-ko
 
 ```bash
 pip install -e ".[dev,pdf,editor,translate]"
-pytest tests/ -q      # 388개 테스트 (cli 17 + manifest 25 + chapter_split 9 + html_book 18 + check 14 + editor 20 + imgembed 3 + mermaid_prerender 6 + mermaid_wrap 12 + theme 8 + pdf_book 32 + pdf_import 104 + render 13 + translation 95 + server 12)
+pytest tests/ -q      # 389개 테스트 (cli 17 + manifest 25 + chapter_split 9 + html_book 18 + check 14 + editor 20 + imgembed 3 + mermaid_prerender 6 + mermaid_wrap 12 + theme 8 + pdf_book 32 + pdf_import 104 + render 14 + translation 95 + server 12)
 ruff check src tests
 ```
 
@@ -724,6 +724,18 @@ ruff check src tests
 ---
 
 ## 변경이력
+
+### 0.5.7 (2026-09-10) — 사이드바 `&` 이스케이프 + FIPS 환경 import 크래시
+
+- **fix**: `build html`에서 제목에 `&`가 든 챕터(예: "Appendix C. 환경변수 &
+  설정 레퍼런스")가 사이드바 목차·섹션 제목 속성에 `&amp;`로 표시되던 이중
+  이스케이프 버그 — `extract_h1_text()`가 태그만 걷어내고 HTML 엔티티는
+  복원하지 않아, 이 값을 다시 이스케이프하는 호출부에서 `&amp;amp;`가 됐다
+  (OS 무관)
+- **fix**: `import`가 FIPS 모드로 빌드된 Python에서 죽던 문제 — 페이지 간
+  중복 이미지 판별용 md5 호출에 `usedforsecurity=False`를 명시해 `ValueError`
+  회피(암호학적 용도가 아니라 dedup 키, OS·배포판 무관)
+- 회귀 테스트 1건 추가(총 389개)
 
 ### 0.5.6 (2026-08-22) — e2k 표 번역 방향 버그 + edit/build/import 버그 10건
 

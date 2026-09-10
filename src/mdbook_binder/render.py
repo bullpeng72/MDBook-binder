@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from html import escape as _html_escape
+from html import unescape as _html_unescape
 
 import markdown as md_lib
 
@@ -156,7 +157,14 @@ def demote_headings(html: str) -> str:
 
 
 def extract_h1_text(html_body: str) -> str | None:
+    """h1 제목을 순수 텍스트로 뽑는다 — 태그 제거 + HTML 엔티티 복원.
+
+    md_to_html()을 거친 입력이라 h1 내용은 이미 이스케이프돼 있다("&" → "&amp;").
+    엔티티를 복원하지 않으면 TOC 링크·section 제목 속성처럼 이 값을 다시
+    _html_escape()로 감싸는 호출부에서 이중 이스케이프("&amp;amp;")가 나고,
+    PDF 북마크(outline)처럼 평문으로 쓰는 호출부에선 "&amp;"가 그대로 노출된다.
+    """
     m = re.search(r"<h1[^>]*>(.*?)</h1>", html_body, re.DOTALL)
     if not m:
         return None
-    return re.sub(r"<[^>]+>", "", m.group(1)).strip()
+    return _html_unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip()

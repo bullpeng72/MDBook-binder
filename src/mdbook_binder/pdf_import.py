@@ -830,7 +830,13 @@ def _collect_page_images(pdf, pdf_path: Path) -> list[list[dict]]:
                     "bottom": pos["bottom"],
                     "data": pypdf_img.data,
                     "ext": ext,
-                    "hash": hashlib.md5(pypdf_img.data).hexdigest(),
+                    # 페이지 간 중복 이미지(머리말·꼬리말·워터마크) 판별용 dedup 키일
+                    # 뿐 — 암호학적 용도가 아니다. usedforsecurity=False가 없으면
+                    # FIPS 모드로 빌드된 Python에서 md5 호출이 ValueError로 죽어
+                    # import 자체가 실패한다(OS·배포판 무관하게 동작하도록).
+                    "hash": hashlib.md5(  # noqa: S324
+                        pypdf_img.data, usedforsecurity=False
+                    ).hexdigest(),
                 }
             )
         result.append(page_result)

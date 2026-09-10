@@ -94,3 +94,12 @@ class TestExtractH1Text:
 
     def test_returns_none_when_absent(self):
         assert extract_h1_text("<p>no heading here</p>") is None
+
+    def test_unescapes_html_entities(self):
+        # md_to_html()을 거치면 "&"는 "&amp;"로 이스케이프된다. 순수 텍스트로
+        # 복원해야 TOC/section 제목에서 이중 이스케이프("&amp;amp;")가 안 난다.
+        assert (
+            extract_h1_text("<h1>Appendix C. 환경변수 &amp; 설정 레퍼런스</h1>")
+            == "Appendix C. 환경변수 & 설정 레퍼런스"
+        )
+        assert extract_h1_text("<h1>A &lt;b&gt; C &quot;D&quot;</h1>") == 'A <b> C "D"'
