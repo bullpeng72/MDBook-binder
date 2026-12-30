@@ -770,55 +770,24 @@ ruff check src tests
 
 ### 0.5.8 (2026-12-30) — PDF 기본 색상 teal·풀페이지 스크린샷 청크 분할·import 개선 3건
 
-- **feat**: `build html`/`build pdf`에서 `--color`·`book.yaml color` 모두 지정하지
-  않았을 때 기본 강조색을 `teal`로 변경(이전엔 색 미지정 시 테마 CSS 자체가
-  주입되지 않아 `html_book.css` 원본 색(purple)이 사실상 기본값이었음)
-- **feat**: `--color` 도움말에 선택 가능한 색상 7종(`blue, gray, green, orange,
-  purple, red, teal`)을 모두 나열하고 기본값 표기를 teal로 갱신
-- **fix**: PDF에서 한 페이지보다 큰 스크린샷(`<img>`)이 `break-inside:avoid`를
-  지킬 수 없어, 텍스트 뒤 빈 공간이 남고 이미지는 다음 페이지부터 표시되거나
-  이미지 뒤 텍스트가 다음 페이지 하단에만 몰리던 문제 — Mermaid 다이어그램에만
-  있던 "페이지 경계를 인식해 실제 남은 공간에 맞춰 청크로 쪼개는" 로직을 일반
-  이미지에도 확장 적용(한 페이지에 들어가는 이미지는 그대로 둠)
-- **fix**: 위 청크 분할에 쓰이는 1차 렌더링 패스가 `page.set_content()`로 열려
-  있어 같은 디렉터리의 로컬 `file://` 이미지 자체를 불러오지 못하던(Chromium
-  "Not allowed to load local resource") 잠재 버그 — `goto(file://...)`로 전환해
-  해결
-- **fix**: 폭이 넘치는 표를 `transform: scale()`로 축소하던 방식이 Chromium의
-  인쇄 페이지 나눔 엔진과 충돌해 표 뒤 내용이 빈 페이지로 밀리던 문제 — 글자
-  크기·셀 패딩 기반 축소로 교체(`transform` 미사용)
-- **fix**: `import`가 `book.yaml`의 `language`를 PDF 내용과 무관하게 항상
-  `en`으로 고정해 쓰던 문제 — `language`는 `build html`/`build pdf`에서
-  `<html lang>`과 사이드바·검색 UI 문구를 결정하므로, 한글 PDF를
-  `import`하면 본문은 한글인데 UI만 영어로 나오는 코퍼스가 만들어졌다.
-  이제 추출된 본문의 한글/라틴 문자 비율로 `ko`/`en`을 자동 추론한다.
-  `--language` 옵션으로 직접 지정도 가능(지정 시 자동 추론은 건너뜀).
-- **fix**: `import`가 페이지별 텍스트를 항상 빈 줄("\n\n" — 다단 레이아웃의
-  컬럼 전환·표/산문 전환과 같은 "강한 단락 구분")로 이어붙여, 문장이
-  페이지 끝에서 마침표 없이 잘렸어도(하드랩과 동일한 상황) 다음 페이지
-  첫 줄과 무조건 별개 단락으로 갈라지던 문제 — `clean_paragraphs()`
-  docstring에 "Phase 2 후보"로 이미 표시돼 있던 항목. 새 `join_page_texts()`가
-  페이지 끝 줄이 문장부호(.!?:)로 끝나는지만 보고, 안 끝나면 빈 줄 대신
-  줄바꿈 하나로 이어붙여 페이지 내부 하드랩과 동일하게 처리되게 한다
-  (단어 중간 하이픈 개행이 페이지 경계에 걸친 경우도 함께 해결됨).
-  표/이미지/헤딩/불릿/코드펜스 등 구조적 줄은 `clean_paragraphs()`가 그
-  줄 자체의 패턴만 보고 무조건 먼저 플러시하므로 영향받지 않는다.
-- **feat**: `import`에 `--split-files` 옵션 추가 — 감지된 챕터 제목 경계에서
-  단일 파일 가상 분할(`book.yaml`의 `split:`) 대신 OUT_DIR에
-  `Chapter_NN_<제목 slug>.md` 파일 여러 개로 실제 분할한다(Part_ 디렉터리로
-  감싸지는 않는다 — 폰트 크기 휴리스틱은 헤딩 한 단계만 감지해 Part/Chapter
-  2단계 구분을 만들 근거가 없고, 파일명의 "Chapter_NN_" 앞자리 숫자만으로
-  manifest.py의 3순위 자연정렬 폴백이 올바른 순서를 잡아 바로 빌드 가능한
-  코퍼스가 된다). 첫 헤딩 이전의 표지·서문 텍스트는 버려지지 않고 문서
-  제목 챕터로 보존된다.
-- 회귀 테스트 34건 추가(총 423개) — `detect_text_language()` 단위 테스트 7건,
-  `join_page_texts()` 단위 테스트 7건 + `clean_paragraphs()`와의 전체 경로
-  테스트, `slugify_chapter_title()`/`split_body_into_chapters()` 단위
-  테스트 10건, CLI 배선 테스트 7건, `import_pdf()` 통합 테스트(언어
-  오버라이드·물리적 분할·분할 비활성 폴백) 3건. 실제 Playwright로 생성한
-  한글/영문 PDF, 3페이지에 걸쳐 문장이 잘리는 PDF, 페이지 경계에 진짜
-  단락 구분이 있는 PDF로 `mdbook-binder import` 전체 파이프라인도 각각
-  수동 검증.
+- **feat**: `build html`/`build pdf` 기본 강조색을 `teal`로 변경, `--color`
+  도움말에 선택 가능한 색상 7종 전부 나열
+- **fix**: 한 페이지보다 큰 스크린샷(`<img>`)이 다음 페이지로 밀리며 빈
+  공간이 남던 문제 — Mermaid 전용이던 페이지 경계 청크 분할 로직을 일반
+  이미지로 확장
+- **fix**: 위 청크 분할용 1차 렌더링이 로컬 `file://` 이미지를 못 불러오던
+  버그, 폭 넘치는 표의 `scale()` 축소가 인쇄 페이지 나눔과 충돌하던 문제
+  (글자 크기·셀 패딩 기반 축소로 교체)
+- **fix**: `import`의 `book.yaml` `language`가 PDF 내용과 무관하게 항상
+  `en`으로 고정되던 문제 — 한글/라틴 문자 비율로 `ko`/`en` 자동 추론,
+  `--language`로 직접 지정도 가능
+- **fix**: `import`가 페이지 경계에서 문장을 잘라 단락을 나누던 문제 —
+  `join_page_texts()`가 페이지 끝 줄의 문장부호 유무로 판단해 자연스럽게
+  이어붙임
+- **feat**: `import`에 `--split-files` 추가 — 감지된 챕터 제목 경계에서
+  단일 파일 가상 분할 대신 `Chapter_NN_*.md` 파일 여러 개로 실제 분할
+  (표지·서문은 버려지지 않고 별도 챕터로 보존)
+- 회귀 테스트 34건 추가(총 423개)
 
 ### 0.5.7 (2026-09-10) — 사이드바 `&` 이스케이프 + FIPS 환경 import 크래시
 
