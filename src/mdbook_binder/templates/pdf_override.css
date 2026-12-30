@@ -70,14 +70,6 @@ th, td {
   white-space: normal !important;
   hyphens: auto;
 }
-.table-scale-wrap {
-  overflow: hidden;
-  width: 100%;
-}
-.table-scale-wrap table {
-  transform-origin: top left;
-}
-
 pre {
   background: #282c34 !important;
   color: #abb2bf !important;

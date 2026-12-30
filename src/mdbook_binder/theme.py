@@ -11,7 +11,7 @@ from __future__ import annotations
 
 # name: (primary, primary-light, accent)
 THEMES: dict[str, tuple[str, str, str]] = {
-    "purple": ("#4527a0", "#5e35b1", "#00897b"),  # 기본값 (html_book.css 원래 배색)
+    "purple": ("#4527a0", "#5e35b1", "#00897b"),  # html_book.css 원래 배색(더 이상 기본값 아님 — 기본값은 teal)
     "blue": ("#1565c0", "#1e88e5", "#00897b"),
     "green": ("#2e7d32", "#43a047", "#00897b"),
     "teal": ("#00695c", "#00897b", "#5e35b1"),

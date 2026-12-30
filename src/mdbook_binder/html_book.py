@@ -217,7 +217,7 @@ def build_html(
 
     title = title_override or (config.title if config else None) or root.name
 
-    color = color_override or (config.color if config else None)
+    color = color_override or (config.color if config else None) or "teal"
     css = (_TEMPLATES_DIR / "html_book.css").read_text(encoding="utf-8")
     if color:
         css += f"\n\n{theme_css(color)}"

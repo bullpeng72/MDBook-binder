@@ -3,6 +3,8 @@
 from collections.abc import Sequence
 from pathlib import Path
 
+import pytest
+
 from mdbook_binder.manifest import TIER_NATURAL_SORT, resolve_verbose
 from mdbook_binder.pdf_import import (
     _CODE_FENCE_CLOSE_SENTINEL,
@@ -23,9 +25,13 @@ from mdbook_binder.pdf_import import (
     detect_columns,
     detect_heading_rows,
     detect_table,
+    detect_text_language,
     filter_garbled_words,
     filter_page_number_words,
     import_pdf,
+    join_page_texts,
+    slugify_chapter_title,
+    split_body_into_chapters,
     strip_repeated_lines,
 )
 
@@ -881,6 +887,123 @@ class TestStripRepeatedLines:
         assert all("malformed" not in p for p in result)
 
 
+class TestJoinPageTexts:
+    """join_page_texts()의 페이지 경계 이어붙이기(순수 함수)."""
+
+    def test_sentence_cut_at_page_end_is_joined_with_single_newline(self):
+        """페이지 끝 줄이 문장부호로 안 끝나면(문장이 페이지 중간에
+        잘렸다는 뜻) 빈 줄이 아니라 줄바꿈 하나로 이어붙여야
+        clean_paragraphs()의 하드랩 해제가 페이지 경계에도 그대로 먹는다."""
+        pages = ["This sentence runs across the page", "boundary without a period in between."]
+        result = join_page_texts(pages)
+        assert result == (
+            "This sentence runs across the page\n"
+            "boundary without a period in between."
+        )
+
+    def test_sentence_ending_cleanly_is_joined_with_blank_line(self):
+        """페이지가 문장부호로 깔끔하게 끝나면 기존처럼 빈 줄(강한 단락
+        구분)로 이어붙인다 — 다음 페이지가 새 단락이라는 기존 가정을
+        안전하게 유지한다."""
+        pages = ["First page ends cleanly.", "Second page starts fresh."]
+        result = join_page_texts(pages)
+        assert result == "First page ends cleanly.\n\nSecond page starts fresh."
+
+    def test_end_to_end_merge_survives_clean_paragraphs(self):
+        """join_page_texts() → clean_paragraphs() 전체 경로로, 페이지
+        경계에서 잘린 문장이 최종적으로 하나의 단락으로 합쳐지는지
+        확인한다(회귀 테스트 — 이전엔 "\\n\\n".join(pages)이라 이 지점에서
+        무조건 단락이 갈라졌다)."""
+        pages = ["The quick brown fox jumps over the", "lazy dog in the morning sun."]
+        result = clean_paragraphs(join_page_texts(pages))
+        assert result == "The quick brown fox jumps over the lazy dog in the morning sun."
+        assert "\n\n" not in result
+
+    def test_hyphenated_word_split_across_page_boundary_is_rejoined(self):
+        """단어 중간 하이픈 개행이 페이지 경계에 걸쳐도(페이지 끝이
+        "exam-"처럼 하이픈으로 끝남) clean_paragraphs()의 하이픈 이어붙이기
+        규칙이 페이지 내부와 동일하게 적용돼야 한다."""
+        pages = ["This is an exam-", "ple of a hyphenated word break."]
+        result = clean_paragraphs(join_page_texts(pages))
+        assert result == "This is an example of a hyphenated word break."
+
+    def test_table_row_at_page_end_is_still_handled_correctly_by_clean_paragraphs(self):
+        """표 행으로 끝나는 페이지도(문장부호로 안 끝나 줄바꿈 하나로
+        이어붙여짐) clean_paragraphs()가 표 행 자체의 패턴만 보고 표 블록을
+        올바르게 닫으므로 다음 페이지 내용과 뒤섞이지 않는다."""
+        pages = ["| a | b |\n| - | - |\n| 1 | 2 |", "New paragraph after the table."]
+        result = clean_paragraphs(join_page_texts(pages))
+        assert "| a | b |" in result
+        assert "New paragraph after the table." in result
+        assert result.index("| 1 | 2 |") < result.index("New paragraph after the table.")
+
+    def test_empty_page_falls_back_to_blank_line_separator(self):
+        """마지막 줄이 없는(완전히 빈) 페이지는 판단 근거가 없으므로
+        안전하게 빈 줄로 유지한다."""
+        pages = ["First page.", "", "Third page."]
+        result = join_page_texts(pages)
+        assert result == "First page.\n\n\n\nThird page."
+
+    def test_single_page_returned_unchanged(self):
+        assert join_page_texts(["only page"]) == "only page"
+
+    def test_empty_list_returns_empty_string(self):
+        assert join_page_texts([]) == ""
+
+
+class TestSlugifyChapterTitle:
+    """slugify_chapter_title()의 파일명 안전 slug 변환(순수 함수)."""
+
+    def test_spaces_become_underscores(self):
+        assert slugify_chapter_title("Getting Started") == "Getting_Started"
+
+    def test_punctuation_and_path_unsafe_chars_are_stripped(self):
+        assert slugify_chapter_title("Step 1: Setup/Config?") == "Step_1_Setup_Config"
+
+    def test_korean_text_is_preserved(self):
+        assert slugify_chapter_title("스킬 설계와 등록") == "스킬_설계와_등록"
+
+    def test_long_title_is_truncated(self):
+        result = slugify_chapter_title("word " * 20, max_len=20)
+        assert len(result) <= 20
+
+    def test_symbols_only_falls_back_to_untitled(self):
+        assert slugify_chapter_title("### !!! ???") == "untitled"
+
+    def test_empty_string_falls_back_to_untitled(self):
+        assert slugify_chapter_title("") == "untitled"
+
+
+class TestSplitBodyIntoChapters:
+    """split_body_into_chapters()의 "## " 경계 분할(순수 함수)."""
+
+    def test_splits_at_each_heading_marker(self):
+        body = "## Intro\n\nIntro text.\n\n## Chapter Two\n\nSecond text."
+        result = split_body_into_chapters(body, doc_title="Book")
+        assert result == [
+            ("Intro", "Intro text."),
+            ("Chapter Two", "Second text."),
+        ]
+
+    def test_content_before_first_heading_becomes_doc_title_chapter(self):
+        """첫 "## " 이전에 내용이 있으면(표지·서문 등) 버리지 않고
+        doc_title 챕터로 보존해야 한다."""
+        body = "Cover page text.\n\n## Chapter One\n\nFirst chapter text."
+        result = split_body_into_chapters(body, doc_title="My Book")
+        assert result == [
+            ("My Book", "Cover page text."),
+            ("Chapter One", "First chapter text."),
+        ]
+
+    def test_no_heading_markers_returns_single_doc_title_chapter(self):
+        body = "Just plain text with no headings at all."
+        result = split_body_into_chapters(body, doc_title="My Book")
+        assert result == [("My Book", body)]
+
+    def test_empty_body_with_no_headings_returns_single_empty_chapter(self):
+        assert split_body_into_chapters("", doc_title="My Book") == [("My Book", "")]
+
+
 def test_import_pdf_produces_buildable_corpus(tmp_path: Path):
     """import_pdf()의 산출물이 manifest.resolve()로 실제 빌드 가능한 단일
     챕터 코퍼스(3순위 자연정렬)로 해석되는지 확인한다 — 파일 존재만으로는
@@ -905,7 +1028,33 @@ def test_import_pdf_produces_buildable_corpus(tmp_path: Path):
     assert chapters[0].path == md_path
 
 
+def test_import_pdf_merges_sentence_cut_across_real_page_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """import_pdf()가 extract_pdf_text()의 페이지별 결과를 join_page_texts()로
+    이어붙이는지 확인하는 배선 테스트 — extract_pdf_text()를 가짜로
+    바꿔 "페이지 경계에서 문장이 잘림"을 직접 재현한다(진짜 다단 PDF를
+    손으로 구성하는 것보다 간단하고, 단위 테스트(TestJoinPageTexts)가
+    이미 검증한 순수 로직을 여기서 다시 증명할 필요는 없다 — 여기서는
+    import_pdf()가 그 로직을 실제로 호출하는지만 본다)."""
+
+    def fake_extract_pdf_text(pdf_path, *, images_dir=None, detect_headings=True):
+        return ["This sentence runs across the page", "boundary without a period."]
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.extract_pdf_text", fake_extract_pdf_text)
+    pdf_path = tmp_path / "book.pdf"
+    pdf_path.write_bytes(_make_minimal_pdf(["placeholder"]))
+    out_dir = tmp_path / "corpus"
+
+    md_path = import_pdf(pdf_path, out_dir)
+    content = md_path.read_text(encoding="utf-8")
+
+    assert "This sentence runs across the page boundary without a period." in content
+
+
 def test_import_pdf_writes_minimal_book_yaml_with_english_language(tmp_path: Path):
+    """회귀 테스트: 본문에 한글이 없는 PDF는 detect_text_language()가 "en"을
+    반환해 이전과 동일한 book.yaml이 나와야 한다(하위호환)."""
     pdf_path = tmp_path / "book.pdf"
     pdf_path.write_bytes(_make_minimal_pdf(["Hello world."]))
     out_dir = tmp_path / "corpus"
@@ -916,6 +1065,67 @@ def test_import_pdf_writes_minimal_book_yaml_with_english_language(tmp_path: Pat
 
     data = yaml.safe_load((out_dir / "book.yaml").read_text(encoding="utf-8"))
     assert data == {"language": "en"}
+
+
+def test_import_pdf_language_override_takes_precedence_over_autodetect(tmp_path: Path):
+    """--language로 직접 지정하면 본문 언어 자동 추론을 건너뛰고 그 값을
+    그대로 book.yaml에 쓴다 — 휴리스틱이 짧은 문서에서 틀릴 수 있는 경우의
+    탈출구가 실제로 작동하는지 확인한다(본문은 영문뿐이라 자동 추론만
+    했다면 "en"이 나와야 할 상황)."""
+    pdf_path = tmp_path / "book.pdf"
+    pdf_path.write_bytes(_make_minimal_pdf(["Hello world."]))
+    out_dir = tmp_path / "corpus"
+
+    import_pdf(pdf_path, out_dir, language="ko")
+
+    import yaml
+
+    data = yaml.safe_load((out_dir / "book.yaml").read_text(encoding="utf-8"))
+    assert data == {"language": "ko"}
+
+
+class TestDetectTextLanguage:
+    """detect_text_language()의 한글/라틴 비율 기반 언어 추론(순수 함수)."""
+
+    def test_pure_english_text_returns_en(self):
+        assert detect_text_language("Hello world, this is an English document.") == "en"
+
+    def test_pure_korean_text_returns_ko(self):
+        assert detect_text_language("이것은 한글로만 작성된 문서입니다.") == "ko"
+
+    def test_korean_document_with_english_jargon_still_returns_ko(self):
+        """한글 기술 문서에 영문 API 이름·약어가 섞여도(흔한 패턴) 한글
+        비율이 과반 미만이 될 수 있으므로, 단순 다수결이 아니라 비교적
+        낮은 임계값(기본 0.3)으로 판정해야 한다."""
+        text = (
+            "이 API는 REST 엔드포인트로 JSON 요청을 받아 처리한 뒤 "
+            "결과를 데이터베이스에 저장하고 클라이언트에 반환합니다. "
+            "타임아웃·재시도·로깅 설정은 config.yaml에서 관리합니다."
+        )
+        assert detect_text_language(text) == "ko"
+
+    def test_english_document_with_korean_proper_noun_still_returns_en(self):
+        """영문 문서에 한글 고유명사 한두 개가 섞인 정도로는 "ko"로
+        오판하지 않아야 한다."""
+        text = (
+            "This report was prepared by 김민준 for the quarterly review. "
+            "It covers revenue growth, cost structure, and next steps for "
+            "the engineering team across all regions this fiscal year."
+        )
+        assert detect_text_language(text) == "en"
+
+    def test_no_letters_at_all_falls_back_to_en(self):
+        """숫자·기호만 있어 판단 근거가 없으면 기존 동작과의 하위호환을
+        위해 "en"으로 폴백한다."""
+        assert detect_text_language("123-456 / 789.00 (#1)") == "en"
+
+    def test_empty_string_falls_back_to_en(self):
+        assert detect_text_language("") == "en"
+
+    def test_custom_threshold_is_respected(self):
+        text = "가나다 ABCDEFGHIJ"  # 한글 3자 vs 라틴 10자 → 비율 약 0.23
+        assert detect_text_language(text, min_hangul_fraction=0.5) == "en"
+        assert detect_text_language(text, min_hangul_fraction=0.2) == "ko"
 
 
 def test_import_pdf_detects_larger_font_heading_and_enables_split(tmp_path: Path):
@@ -950,6 +1160,89 @@ def test_import_pdf_detects_larger_font_heading_and_enables_split(tmp_path: Path
 
     data = yaml.safe_load((out_dir / "book.yaml").read_text(encoding="utf-8"))
     assert data == {"language": "en", "split": {"files": [md_path.name], "heading_level": 2}}
+
+
+def test_import_pdf_split_files_writes_separate_chapter_files(tmp_path: Path):
+    """--split-files(split_files=True)로 헤딩이 2개 이상 감지되면 단일 파일
+    대신 Chapter_NN_*.md 파일 여러 개로 물리적으로 쪼개지고, 첫 헤딩 이전의
+    표지 텍스트는 버려지지 않고 doc_title 챕터로 보존돼야 한다. 그 결과가
+    manifest.py의 3순위 자연정렬 폴백으로 올바른 순서의 빌드 가능한
+    코퍼스로 해석되는지도 함께 확인한다."""
+    placements = [
+        ("Cover page text before any heading for lead content test.", 72, 760, 12),
+        ("Chapter One", 72, 700, 24),
+        (
+            "This is the first body paragraph with plenty of words for font size calibration sampling.",
+            72,
+            670,
+            12,
+        ),
+        (
+            "Another body sentence here to make sure enough character samples exist for calibration.",
+            72,
+            645,
+            12,
+        ),
+        ("Chapter Two", 72, 585, 24),
+        (
+            "Second chapter body paragraph with plenty of words for font size calibration sampling too.",
+            72,
+            555,
+            12,
+        ),
+        (
+            "Yet another body sentence here to make sure enough character samples exist for calibration.",
+            72,
+            530,
+            12,
+        ),
+    ]
+    pdf_path = tmp_path / "book.pdf"
+    pdf_path.write_bytes(_make_pdf_with_font_sizes(placements))
+    out_dir = tmp_path / "corpus"
+
+    result = import_pdf(pdf_path, out_dir, title="Test Book", split_files=True)
+
+    assert isinstance(result, list)
+    assert [p.name for p in result] == [
+        "Chapter_01_Test_Book.md",
+        "Chapter_02_Chapter_One.md",
+        "Chapter_03_Chapter_Two.md",
+    ]
+    assert result[0].read_text(encoding="utf-8").startswith(
+        "# Test Book\n\nCover page text before any heading for lead content test.\n"
+    )
+    assert result[1].read_text(encoding="utf-8").startswith("# Chapter One\n\n")
+    assert result[2].read_text(encoding="utf-8").startswith("# Chapter Two\n\n")
+
+    import yaml
+
+    data = yaml.safe_load((out_dir / "book.yaml").read_text(encoding="utf-8"))
+    assert data == {"language": "en"}
+
+    from mdbook_binder.manifest import BookConfig
+
+    config = BookConfig.load(out_dir)
+    chapters, tier = resolve_verbose(out_dir, config)
+    assert tier == TIER_NATURAL_SORT
+    assert [c.path.name for c in chapters] == [
+        "Chapter_01_Test_Book.md",
+        "Chapter_02_Chapter_One.md",
+        "Chapter_03_Chapter_Two.md",
+    ]
+
+
+def test_import_pdf_split_files_without_headings_falls_back_to_single_file(tmp_path: Path):
+    """헤딩이 하나도 감지되지 않으면 split_files=True여도 쪼갤 경계 자체가
+    없으므로 기존처럼 단일 Path를 반환해야 한다."""
+    pdf_path = tmp_path / "book.pdf"
+    pdf_path.write_bytes(_make_minimal_pdf(["Hello world.", "This is a test PDF."]))
+    out_dir = tmp_path / "corpus"
+
+    result = import_pdf(pdf_path, out_dir, split_files=True)
+
+    assert isinstance(result, Path)
+    assert result.exists()
 
 
 def test_import_pdf_detect_chapter_headings_false_skips_detection(tmp_path: Path):

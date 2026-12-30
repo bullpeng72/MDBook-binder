@@ -48,11 +48,14 @@ def test_build_html_color_override_wins_over_default(tmp_path: Path):
     assert f"--accent: {accent};" in html
 
 
-def test_build_html_without_color_keeps_default_purple(tmp_path: Path):
+def test_build_html_without_color_defaults_to_teal(tmp_path: Path):
     _write(tmp_path, "a.md", "# A\n\n본문.\n")
     out = build_html(tmp_path, config=None, out_path=tmp_path / "out.html")
     html = out.read_text(encoding="utf-8")
-    assert "color theme" not in html
+    primary, primary_light, accent = THEMES["teal"]
+    assert f"--primary: {primary};" in html
+    assert f"--primary-light: {primary_light};" in html
+    assert f"--accent: {accent};" in html
 
 
 def test_book_yaml_color_used_when_no_cli_override(tmp_path: Path):

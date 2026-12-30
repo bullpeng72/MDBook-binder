@@ -74,6 +74,25 @@ def _rewrite_img_paths(
     return re.sub(r'src="([^"]+)"', _to_abs, html_str)
 
 
+_PLAIN_IMG_TAG_RE = re.compile(r'<img\s[^>]*>')
+_IMG_WRAP_CLASS = "pdf-img-wrap"
+
+
+def _wrap_images_for_chunking(html_str: str) -> str:
+    """일반 콘텐츠 `<img>`(마크다운 스크린샷 등)를 측정용 `<div>`로 감싼다.
+
+    이 시점(렌더링 전)에는 mermaid가 아직 `<div class="mermaid">`인 채라
+    `<img>`는 전부 콘텐츠 이미지뿐이다 — 나중에 생기는 mermaid 청크 `<img>`를
+    잘못 다시 감쌀 위험이 없다. convert_one()이 로드 후 이 래퍼들을 찾아 실제
+    렌더링 높이를 측정하고, 한 페이지 높이를 넘는 것만 원본 파일을 직접 크롭한
+    조각으로 바꿔치운다(작게 보이는 대다수는 래퍼만 벗겨 기존 동작 그대로 둔다)
+    — 풀페이지 캡처처럼 페이지 하나보다 큰 이미지에 break-inside:avoid를 걸면
+    Chromium이 피할 수 없는 분할을 임의 위치에서 수행해, 전후에 큰 공백과
+    잘린 이미지가 남는 문제를 mermaid와 동일한 방식으로 해결한다.
+    """
+    return _PLAIN_IMG_TAG_RE.sub(lambda m: f'<div class="{_IMG_WRAP_CLASS}">{m.group(0)}</div>', html_str)
+
+
 _MD_LINK_RE = re.compile(r'<a\s+href="([^"]+)"[^>]*>(.*?)</a>', re.DOTALL)
 
 
@@ -378,10 +397,12 @@ async def convert_one(
     body = md_to_html(raw, tip_pattern)
     body = _unlink_cross_file_references(body)
     title = extract_h1_text(body) or chapter.path.stem
-    html = _rewrite_img_paths(
-        _build_pdf_page_html(body, title, custom_css, language),
-        chapter.path.parent,
-        missing_images,
+    html = _wrap_images_for_chunking(
+        _rewrite_img_paths(
+            _build_pdf_page_html(body, title, custom_css, language),
+            chapter.path.parent,
+            missing_images,
+        )
     )
 
     temp_dir = Path(tempfile.mkdtemp(prefix="book_binder_pdf_"))
@@ -398,7 +419,15 @@ async def convert_one(
             viewport={"width": _PDF_CONTENT_W, "height": 800},
         )
         render_page = await ctx1.new_page()
-        await render_page.set_content(html, wait_until="networkidle")
+        # set_content()는 about:blank 출처로 로드되어, 같은 문서 안의 file://
+        # 이미지 참조를 Chromium이 보안상 거부한다("Not allowed to load local
+        # resource" — naturalWidth/naturalHeight가 항상 0으로 남아, 이 아래
+        # 이미지 자동 크기 조정·청크 분할 측정이 전부 무의미해지는 회귀가 실사용
+        # 재현으로 확인됨). 임시 파일에 써서 file://로 직접 열면(2차 패스가
+        # 이미 그렇게 하듯) 같은 디렉터리의 로컬 이미지를 정상적으로 불러온다.
+        src_file = temp_dir / "chapter_src.html"
+        src_file.write_text(html, encoding="utf-8")
+        await render_page.goto(f"file://{src_file}", wait_until="networkidle")
         try:
             await render_page.wait_for_function(
                 "() => window.__mermaidDone === true", timeout=20000
@@ -485,6 +514,90 @@ async def convert_one(
                 # container 자체를 청크 이미지로 교체한다 — 문자열 정규식이 아니라
                 # DOM 노드 단위 치환이라, mermaid SVG 내부에 중첩된 <div>(foreignObject
                 # 라벨)가 몇 개든 컨테이너 경계를 잘못 잡을 일이 없다.
+                await container.evaluate(
+                    "(el, html) => { el.outerHTML = html; }", _mermaid_chunk_html(chunks)
+                )
+            except Exception:
+                continue
+
+        # 일반 콘텐츠 이미지(스크린샷) 중 한 페이지보다 큰 것만 mermaid와 같은
+        # 방식으로 청크로 나눈다. 대다수(한 페이지 안에 들어가는 이미지)는
+        # naturalHeight만으로 싸게 걸러 래퍼만 벗기고 끝낸다 — 청크 후보에만
+        # _measure_remaining_space()의 실측 PDF 인쇄 비용을 들인다.
+        from PIL import Image
+
+        img_wraps = await render_page.query_selector_all(f".{_IMG_WRAP_CLASS}")
+        for idx, container in enumerate(img_wraps):
+            try:
+                info = await container.evaluate("""(container) => {
+                    const img = container.querySelector('img');
+                    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+                    // 실제로 레이아웃된 표시 크기를 직접 읽는다 — 이미 로드 시점에
+                    // pdf_book.js의 "이미지 자동 크기 조정"이 이 img에 width/height
+                    // 속성을 적용해 둔 뒤라, getBoundingClientRect()가 최종 인쇄에
+                    // 쓰일 실제 크기와 어긋남 없이 정확히 일치한다(mermaid svg와
+                    // 동일한 방식 — _AVAIL_W 같은 별도 상수를 추정해 쓰지 않는다).
+                    const r = img.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0) return null;
+                    return {
+                        src: img.getAttribute('src'),
+                        nw: img.naturalWidth, nh: img.naturalHeight,
+                        dispW: r.width, dispH: r.height,
+                    };
+                }""")
+                if not info:
+                    continue
+
+                disp_h = info["dispH"]
+                if disp_h <= _PAGE_CONTENT_H * 0.9:
+                    # 한 페이지 안에 들어가는 보통 크기 — 측정 비용 없이 래퍼만
+                    # 벗겨 기존 동작(break-inside:avoid 단일 이미지)으로 둔다.
+                    await container.evaluate("(el) => { el.outerHTML = el.innerHTML; }")
+                    continue
+
+                src = info["src"] or ""
+                if not src.startswith("file://"):
+                    continue
+                src_path = Path(src[len("file://") :])
+                if not src_path.is_file():
+                    continue
+
+                await container.evaluate("(el) => { el.style.breakInside = 'auto'; }")
+                remaining_first = await _measure_remaining_space(
+                    render_page, container, _PAGE_CONTENT_H, temp_dir, 10000 + idx
+                )
+                await container.evaluate("(el) => { el.style.breakInside = ''; }")
+                if remaining_first is None:
+                    remaining_first = _PAGE_CONTENT_H
+
+                boundaries = _chunk_boundaries(disp_h, [], _PAGE_CONTENT_H, remaining_first)
+                if len(boundaries) <= 2:
+                    # 실측해 보니 결국 한 조각(남은 공간 또는 한 페이지 전체)에
+                    # 들어간다 — 원본 파일을 그대로 두고 래퍼만 벗긴다.
+                    await container.evaluate("(el) => { el.outerHTML = el.innerHTML; }")
+                    continue
+
+                nw, nh, disp_w = info["nw"], info["nh"], info["dispW"]
+                scale = disp_w / nw
+                im = Image.open(src_path)
+                chunks: list[tuple[str, int, int]] = []
+                for ci in range(len(boundaries) - 1):
+                    y0, y1 = boundaries[ci], boundaries[ci + 1]
+                    ch = round(y1 - y0)
+                    if ch <= 0:
+                        continue
+                    top_src = max(0, round(y0 / scale))
+                    bot_src = min(nh, round(y1 / scale))
+                    if bot_src <= top_src:
+                        continue
+                    crop = im.crop((0, top_src, nw, bot_src))
+                    chunk_path = temp_dir / f"img_{idx:04d}_{ci:02d}.png"
+                    crop.save(chunk_path)
+                    chunks.append((f"file://{chunk_path}", round(disp_w), ch))
+                im.close()
+
+                if not chunks:
+                    continue
                 await container.evaluate(
                     "(el, html) => { el.outerHTML = html; }", _mermaid_chunk_html(chunks)
                 )
@@ -731,7 +844,7 @@ def build_pdf(
 
     tip_pattern = tip_start_pattern(config.tip_markers if config else [])
     custom_css = config.load_custom_css(root) if config else ""
-    color = color_override or (config.color if config else None)
+    color = color_override or (config.color if config else None) or "teal"
     if color:
         custom_css = f"{theme_css(color)}\n\n{custom_css}"
     language = language_override or (config.language if config else "ko")

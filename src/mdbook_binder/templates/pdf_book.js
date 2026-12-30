@@ -40,19 +40,28 @@
   const availW = main.clientWidth - 48;
 
   // 테이블 자동 스케일링
+  // 이전에는 table.style.transform = `scale(...)`로 시각적으로만 축소했다.
+  // Chromium의 인쇄(PDF) 페이지 나눔 엔진은 transform이 걸린 요소를 올바르게
+  // 여러 페이지로 쪼개지 못하는 알려진 한계가 있어(요소 전체를 한 조각으로
+  // 취급하거나 내용과 어긋난 위치에서 잘라, 뒤따르는 문단이 빈 공간 아래
+  // 엉뚱한 위치에 표시되는 문제가 실사용에서 재현됨 — 와이드 테이블 뒤
+  // 페이지가 거의 비고 다음 문단 마지막 줄만 하단에 걸치는 형태로 나타난다),
+  // 폭이 넘치면 transform 대신 글자 크기·패딩 자체를 줄여 "진짜로" 좁게
+  // 다시 배치한다 — 일반 레이아웃 재계산이라 tr의 break-inside:avoid-page
+  // 등 기존 인쇄 규칙이 그대로, 정상적으로 적용된다.
   document.querySelectorAll('table').forEach(table => {
-    if (table.parentElement.classList.contains('table-scale-wrap')) return;
-    const tableW = table.scrollWidth;
+    if (table.dataset.autoScaled) return;
+    let tableW = table.scrollWidth;
     if (tableW <= availW + 2) return;
-    const scale = availW / tableW;
-    const origH = table.offsetHeight;
-    const wrap = document.createElement('div');
-    wrap.className = 'table-scale-wrap';
-    wrap.style.height = `${Math.ceil(origH * scale)}px`;
-    table.parentNode.insertBefore(wrap, table);
-    wrap.appendChild(table);
-    table.style.transformOrigin = 'top left';
-    table.style.transform = `scale(${scale})`;
+    let pct = 100;
+    for (let i = 0; i < 8 && tableW > availW + 2; i++) {
+      pct -= 10;
+      table.style.fontSize = `${pct}%`;
+      const td = table.querySelectorAll('th, td');
+      td.forEach(cell => { cell.style.padding = `${Math.max(2, Math.round(6 * pct / 100))}px`; });
+      tableW = table.scrollWidth;
+    }
+    table.dataset.autoScaled = '1';
   });
 
   // Mermaid SVG 크기 보정

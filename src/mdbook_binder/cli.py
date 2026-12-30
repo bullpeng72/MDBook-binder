@@ -4,7 +4,7 @@ mdbook-binder check       <root>                                     빌드 전 
 mdbook-binder build html  <root> [--out FILE] [--title TITLE] [--language ko|en] [--color NAME]
 mdbook-binder build pdf   <root> [--merge [이름]] [--out-dir ...] [--color NAME] [--title TITLE] [--language ko|en]
 mdbook-binder edit        <html>  [--port 5757] [--out ...] [--no-browser] [--export-md DIR]
-mdbook-binder import      <pdf> <out_dir> [--title TITLE] [--no-images] [--no-headings]
+mdbook-binder import      <pdf> <out_dir> [--title TITLE] [--no-images] [--no-headings] [--language ko|en] [--split-files]
 mdbook-binder translate   <root> <out_dir> --direction k2e|e2k [--model ...] [--host ...] [--resume]
 """
 
@@ -19,7 +19,8 @@ from mdbook_binder.manifest import BookConfig
 from mdbook_binder.theme import THEMES
 
 _COLOR_CHOICE = click.Choice(sorted(THEMES), case_sensitive=False)
-_COLOR_HELP = "강조색 (기본: book.yaml color 또는 purple)"
+_COLOR_NAMES = ", ".join(sorted(THEMES))
+_COLOR_HELP = f"강조색 — 선택: {_COLOR_NAMES} (기본: book.yaml color 또는 teal)"
 
 
 @click.group(
@@ -233,15 +234,20 @@ def build_pdf_cmd(
       ROOT  마크다운 코퍼스 루트 디렉토리
 
     \b
-    Playwright/Chromium으로 각 챕터를 렌더링한다 — `pip install
-    "mdbook-binder[pdf]"` 후 `python -m playwright install chromium`
-    설치가 먼저 필요하다. 긴 Mermaid 다이어그램은 페이지 경계에 맞춰
-    청크 스크린샷으로 나눠 삽입해 도형이 잘리지 않게 한다. `book.yaml`의
-    `split` 설정(단일 파일을 헤딩 경계로 여러 사이드바 챕터로 나누는
-    설정)을 `build html`과 동일하게 적용한다 — 조각마다 별도 PDF(개별
-    모드) 또는 별도 북마크(병합 모드)가 생긴다. `--title`은 병합 PDF의
-    문서 메타데이터 제목에만 반영되고, `--language`는 모든 페이지의
-    `<html lang>` 속성에 반영된다.
+    `pip install "mdbook-binder[pdf]"` 후 `python -m playwright install
+    chromium` 설치가 먼저 필요하다 — Playwright/Chromium으로 각 챕터를
+    렌더링한다.
+
+    \b
+    동작:
+    - 긴 Mermaid 다이어그램은 페이지 경계에 맞춰 청크 스크린샷으로 나눠
+      삽입해 도형이 잘리지 않게 한다.
+    - `book.yaml`의 `split` 설정(단일 파일을 헤딩 경계로 여러 사이드바
+      챕터로 나누는 설정)을 `build html`과 동일하게 적용한다 — 조각마다
+      별도 PDF(개별 모드) 또는 별도 북마크(병합 모드)가 생긴다.
+    - `--title`은 병합(`--merge`) PDF의 문서 메타데이터 제목에만
+      반영된다(개별 모드는 챕터마다 자기 제목을 써서 영향 없음).
+    - `--language`는 모든 페이지의 `<html lang>` 속성에 반영된다.
     """
     from mdbook_binder.pdf_book import build_pdf
 
@@ -330,6 +336,8 @@ def edit_cmd(
   mdbook-binder import ./book.pdf ./corpus-en
   mdbook-binder import ./book.pdf ./corpus-en --title "My Book"
   mdbook-binder import ./book.pdf ./corpus-en --no-images
+  mdbook-binder import ./book.pdf ./corpus-ko --language ko
+  mdbook-binder import ./book.pdf ./corpus-split --split-files
 """,
 )
 @click.argument("pdf_path", type=click.Path(exists=True, dir_okay=False, path_type=Path))
@@ -347,8 +355,27 @@ def edit_cmd(
     default=False,
     help="폰트 크기 기반 챕터 제목(## 마커) 자동 감지를 끈다",
 )
+@click.option(
+    "--language",
+    "language_override",
+    default=None,
+    help="book.yaml language 오버라이드 (기본: 추출된 본문의 한글 비율로 ko/en 자동 추론)",
+)
+@click.option(
+    "--split-files",
+    "split_files",
+    is_flag=True,
+    default=False,
+    help="감지된 챕터 제목 경계에서 OUT_DIR에 Chapter_NN_*.md 파일 여러 개로 실제 분할한다",
+)
 def import_cmd(
-    pdf_path: Path, out_dir: Path, title_override: str | None, no_images: bool, no_headings: bool
+    pdf_path: Path,
+    out_dir: Path,
+    title_override: str | None,
+    no_images: bool,
+    no_headings: bool,
+    language_override: str | None,
+    split_files: bool,
 ) -> None:
     """PDF를 마크다운 코퍼스로 추출한다.
 
@@ -358,20 +385,38 @@ def import_cmd(
       OUT_DIR   마크다운 코퍼스를 생성할 디렉토리
 
     \b
-    지원 포맷은 PDF뿐이다 — docx 등 다른 포맷은 PDF로 변환(워드프로세서의
-    "PDF로 저장" 등) 후 이 명령에 넣는다. 전체를 단일 파일로 추출한다
-    (Part_/Chapter_ 명명 규칙에 맞춘 실제 파일 자동 분할은 아직 지원 안
-    함). 대신 본문 폰트보다 눈에 띄게 크면서도 본문 대비 드물게 등장하는
-    짧고 고립된 줄을 챕터 제목 후보로 감지해 "## " 마커를 붙이고,
-    하나라도 감지되면 book.yaml에 split 설정까지 자동으로 써서 build
-    html/build pdf 둘 다 추가 조치 없이 챕터별로 나뉘게 한다
-    (--no-headings로 끌 수 있음 — 휴리스틱이라 문서에 따라 안 맞을 수
-    있고, 그럴 땐 .md의 "## " 마커를 손으로 고친 뒤 다시 빌드하면 된다).
-    고정폭 폰트(Courier/Consolas 등)로 조판된 줄이 2줄 이상 연속되면
-    코드 블록으로 보고 마크다운 코드 펜스로 감싼다(들여쓰기·굵게/기울임은
-    복원되지 않는다). 이미지는 기본적으로 OUT_DIR/images/에 저장되고
-    본문 흐름의 원래 위치에 삽입된다(--no-images로 끌 수 있음) — 너무
-    작은 장식용 이미지와 반복되는 로고/아이콘은 자동으로 제외한다.
+    지원 포맷은 PDF뿐이다 — docx 등 다른 포맷은 워드프로세서의 "PDF로
+    저장" 등으로 변환한 뒤 이 명령에 넣는다. 텍스트 레이어가 없는 스캔
+    PDF는 지원하지 않는다(OCR 없음).
+
+    \b
+    동작:
+    - 챕터 제목 자동 감지: 본문 폰트보다 눈에 띄게 크면서도 드물게
+      등장하는 짧고 고립된 줄을 챕터 제목으로 보고 "## " 마커를 붙인다.
+      하나라도 감지되면 book.yaml에 split 설정을 자동으로 써서 build
+      html/build pdf가 추가 조치 없이 챕터별로 나뉘게 한다.
+      --no-headings로 끌 수 있다(휴리스틱이라 문서에 따라 안 맞을 수
+      있다 — 그럴 땐 끄거나 .md의 "## " 마커를 손으로 고친다).
+    - 실제 파일 분할(--split-files): 위에서 감지된 경계에서 단일 파일
+      대신 OUT_DIR에 Chapter_NN_<제목>.md 파일 여러 개로 직접 쓴다
+      (Part_ 디렉터리로 감싸지 않는다 — 폰트 크기 휴리스틱은 헤딩 한
+      단계만 감지해 Part/Chapter 2단계 구분을 만들 근거가 없다).
+      파일명의 "Chapter_NN_" 앞자리 숫자만으로 자연정렬 폴백이 올바른
+      순서를 잡는다.
+    - 언어 자동 추론: book.yaml의 language를 추출된 본문의 한글/라틴
+      문자 비율로 ko/en 자동 추론한다. --language로 직접 지정하면 그
+      값을 그대로 쓴다(짧은 문서·코드/수식 위주 PDF 등 휴리스틱이 틀릴
+      수 있는 경우의 탈출구).
+    - 코드 블록 감지: 고정폭 폰트(Courier/Consolas 등)로 조판된 줄이
+      2줄 이상 연속되면 코드 펜스로 감싼다(들여쓰기·굵게/기울임은
+      복원되지 않는다).
+    - 이미지: 기본적으로 OUT_DIR/images/에 저장하고 본문 흐름의 원래
+      위치에 끼워 넣는다(--no-images로 끌 수 있음) — 작은 장식용
+      이미지와 반복되는 로고/아이콘은 자동 제외.
+    - 페이지 경계 문장 병합: 페이지 끝에서 문장부호 없이 끊긴 문장은
+      다음 페이지 첫 줄과 자동으로 이어붙여 한 단락으로 유지한다.
+
+    \b
     결과는 그 자체로 build html/pdf나 translate가 바로 받는 유효한
     코퍼스다.
     """
@@ -383,14 +428,21 @@ def import_cmd(
     from mdbook_binder.pdf_import import import_pdf
 
     print(f"\U0001f4c4 Extracting {pdf_path} ...")
-    md_path = import_pdf(
+    result = import_pdf(
         pdf_path,
         out_dir,
         title=title_override,
         extract_images=not no_images,
         detect_chapter_headings=not no_headings,
+        language=language_override,
+        split_files=split_files,
     )
-    print(f"✅ {md_path}")
+    if isinstance(result, list):
+        print(f"✅ {len(result)}개 챕터 파일 생성됨 ({out_dir})")
+        for chapter_path in result:
+            print(f"   - {chapter_path.name}")
+    else:
+        print(f"✅ {result}")
 
 
 @main.command(
@@ -480,20 +532,32 @@ def translate_cmd(
       OUT_DIR  번역 결과를 미러링할 디렉토리
 
     \b
-    기본 모델은 exaone3.5:7.8b다(--model로 오버라이드 가능). 코드·
-    mermaid·raw-HTML 블록은 번역하지 않고 그대로 보존하고, 마크다운 표는
-    행의 셀 단위로 번역해 파이프 구조 파손을 막는다. book.yaml의 language
-    필드는 방향에 맞춰(k2e→en, e2k→ko) 다시 쓴다. 청크 하나에도 수십 초가
-    걸릴 수 있어 챕터·청크 단위 진행 상황을 출력한다. 모델이 없어도
-    자동으로 pull하지 않는다 — `ollama pull <모델>`을 직접 실행해야 한다.
-    `--resume`을 주면 OUT_DIR에 이미 번역 결과 파일이 있는 챕터는 재번역
-    없이 건너뛴다 — 네트워크/타임아웃으로 중간에 실패했을 때 같은 명령을
-    다시 실행해 이어서 진행할 수 있다. 재시도 후에도 청크가 미완료였던
-    챕터(k2e는 한글 잔존, e2k는 원문 그대로 에코된 청크)는 "이미 있음"으로
-    건너뛰지 않고, 마커에 캐시된 청크별 번역 결과 중 실패했던 청크만 다시
-    번역한다(청크 단위 이어하기 — 이미 통과한 청크는 다시 모델에 묻지
-    않는다). 같은 코퍼스를 `--resume`으로 반복 실행할수록 미완료 청크가
-    점차 줄어드는 방향으로 품질이 개선된다.
+    동작:
+    - 기본 모델은 exaone3.5:7.8b다(--model로 오버라이드). 모델이 없어도
+      자동으로 pull하지 않는다 — `ollama pull <모델>`을 직접 실행한다.
+      --check-only로 번역 전에 연결·모델 설치 상태만 먼저 확인할 수
+      있다.
+    - 지정한 모델명이 서버에 정확히 없어도, 콜론(:) 앞 모델 패밀리가
+      같은 설치된 모델이 있으면 그걸로 완화 매칭해 대신 쓴다(이때 ℹ️
+      안내를 출력) — `check`/`--check-only`의 설치 여부 판정과 항상
+      같은 규칙을 써서, 점검은 통과했는데 실제 호출만 실패하는 불일치를
+      막는다.
+    - 코드·mermaid·raw-HTML 블록은 번역하지 않고 그대로 보존한다.
+    - 마크다운 표는 행의 셀 단위로 번역해 파이프 구조 파손을 막는다.
+    - book.yaml의 language 필드를 방향에 맞춰(k2e→en, e2k→ko) 다시
+      쓴다.
+    - 청크마다 번역 완전성을 자동 검증하고 필요하면 최대 2회
+      재시도한다(k2e는 잔존 한글 비율, e2k는 원문과 동일한 청크로
+      판정) — 재시도 후에도 미완료면 콘솔에 경고만 출력하고 번역
+      자체는 막지 않는다.
+    - --resume을 주면 OUT_DIR에 이미 결과 파일이 있는 챕터는 번역 없이
+      건너뛴다 — 중단 후 이어하기. 미완료 마커(.incomplete.json)가
+      남은 챕터는 "이미 있음"으로 건너뛰지 않고, 캐시된 청크별 번역
+      결과 중 실패했던 청크만 다시 번역한다(이미 통과한 청크는 다시
+      묻지 않는다). 반복 실행할수록 미완료 청크가 줄어드는 방향으로
+      수렴한다.
+    - 청크 하나에도 수십 초가 걸릴 수 있어 챕터·청크 단위 진행 상황을
+      출력한다.
     """
     from mdbook_binder.check import check_ollama
     from mdbook_binder.manifest import TranslationConfig

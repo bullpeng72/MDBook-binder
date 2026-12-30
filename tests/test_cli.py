@@ -252,7 +252,9 @@ def test_import_extension_check_is_case_insensitive(
 ):
     captured = {}
 
-    def fake_import_pdf(pdf_path, out_dir, *, title, extract_images, detect_chapter_headings):
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
         captured.update(
             pdf_path=pdf_path, out_dir=out_dir, title=title, extract_images=extract_images
         )
@@ -270,7 +272,9 @@ def test_import_extension_check_is_case_insensitive(
 def test_import_passes_title_and_no_images(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     captured = {}
 
-    def fake_import_pdf(pdf_path, out_dir, *, title, extract_images, detect_chapter_headings):
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
         captured.update(
             title=title,
             extract_images=extract_images,
@@ -297,7 +301,9 @@ def test_import_no_headings_flag_disables_heading_detection(
 ):
     captured = {}
 
-    def fake_import_pdf(pdf_path, out_dir, *, title, extract_images, detect_chapter_headings):
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
         captured.update(detect_chapter_headings=detect_chapter_headings)
         return out_dir / "book.md"
 
@@ -310,6 +316,109 @@ def test_import_no_headings_flag_disables_heading_detection(
 
     assert result.exit_code == 0, result.output
     assert captured["detect_chapter_headings"] is False
+
+
+def test_import_language_flag_is_passed_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    captured = {}
+
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
+        captured.update(language=language)
+        return out_dir / "book.md"
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.import_pdf", fake_import_pdf)
+    fake_pdf = _write(tmp_path, "book.pdf", "")
+
+    result = CliRunner().invoke(
+        main, ["import", str(fake_pdf), str(tmp_path / "out"), "--language", "ko"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["language"] == "ko"
+
+
+def test_import_language_flag_defaults_to_none_for_autodetect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    captured = {}
+
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
+        captured.update(language=language)
+        return out_dir / "book.md"
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.import_pdf", fake_import_pdf)
+    fake_pdf = _write(tmp_path, "book.pdf", "")
+
+    result = CliRunner().invoke(main, ["import", str(fake_pdf), str(tmp_path / "out")])
+
+    assert result.exit_code == 0, result.output
+    assert captured["language"] is None
+
+
+def test_import_split_files_flag_is_passed_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    captured = {}
+
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
+        captured.update(split_files=split_files)
+        return out_dir / "book.md"
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.import_pdf", fake_import_pdf)
+    fake_pdf = _write(tmp_path, "book.pdf", "")
+
+    result = CliRunner().invoke(
+        main, ["import", str(fake_pdf), str(tmp_path / "out"), "--split-files"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["split_files"] is True
+
+
+def test_import_split_files_flag_defaults_to_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    captured = {}
+
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
+        captured.update(split_files=split_files)
+        return out_dir / "book.md"
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.import_pdf", fake_import_pdf)
+    fake_pdf = _write(tmp_path, "book.pdf", "")
+
+    result = CliRunner().invoke(main, ["import", str(fake_pdf), str(tmp_path / "out")])
+
+    assert result.exit_code == 0, result.output
+    assert captured["split_files"] is False
+
+
+def test_import_prints_chapter_list_when_split_into_multiple_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """import_pdf()가 list[Path]를 반환하면(물리적으로 여러 파일로 쪼개진
+    경우) CLI가 단일 파일 메시지 대신 챕터 개수와 각 파일명을 출력해야
+    한다."""
+
+    def fake_import_pdf(
+        pdf_path, out_dir, *, title, extract_images, detect_chapter_headings, language, split_files
+    ):
+        return [out_dir / "Chapter_01_intro.md", out_dir / "Chapter_02_body.md"]
+
+    monkeypatch.setattr("mdbook_binder.pdf_import.import_pdf", fake_import_pdf)
+    fake_pdf = _write(tmp_path, "book.pdf", "")
+
+    result = CliRunner().invoke(
+        main, ["import", str(fake_pdf), str(tmp_path / "out"), "--split-files"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "2개 챕터 파일 생성됨" in result.output
+    assert "Chapter_01_intro.md" in result.output
+    assert "Chapter_02_body.md" in result.output
 
 
 # ── translate ──────────────────────────────────────────────────────────

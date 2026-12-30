@@ -570,8 +570,8 @@ def translate_corpus(
         for item in incomplete_chapters:
             print(f"   - {item}")
         print(
-            "   해당 구간을 직접 열어 확인하거나, translate를 다시 실행해보세요"
-            "(로컬 LLM 출력은 비결정적이라 재실행 시 통과하는 경우가 있습니다)."
+            "   해당 구간을 직접 열어 확인하거나, translate를 다시 실행해보세요\n"
+            "   (로컬 LLM 출력은 비결정적이라 재실행 시 통과하는 경우가 있습니다)."
         )
 
     return out_dir

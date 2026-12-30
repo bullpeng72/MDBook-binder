@@ -1,4 +1,4 @@
-"""영문 PDF → 단일 평면 마크다운 코퍼스 추출 — `mdbook-binder import`.
+"""PDF → 단일 평면 마크다운 코퍼스 추출 — `mdbook-binder import`.
 
 pdfplumber로 단어별 (x, y) 좌표를 직접 얻어 두 가지를 처리한다:
 - 컬럼 인식: 페이지를 가로지르는 세로 여백(거터)을 찾아 다단(2단 이상)
@@ -22,6 +22,17 @@ pdfplumber로 단어별 (x, y) 좌표를 직접 얻어 두 가지를 처리한�
   추정)를 위치 기반으로 제거한다. 매 페이지 값이 바뀌어
   strip_repeated_lines()(동일 문자열 반복 감지)로는 못 잡는 것을 보완한다
   (실사용 PDF로 확인 — 본문 문장 사이사이에 쪽번호가 단락으로 끼어듦).
+- 문서 언어 자동 추론: 추출된 본문의 한글/라틴 문자 비율을 비교해
+  `book.yaml`의 `language`를 "ko"/"en" 중 하나로 정한다(이전엔 모듈이
+  영문 PDF만 겨냥해 만들어져 항상 "en"으로 고정돼 있었다 — language는
+  html_book.py/pdf_book.py에서 `<html lang>`과 사이드바·검색 UI 문자열을
+  정하므로, 한글 PDF를 import한 결과물이 본문은 한글인데 UI만 영어로
+  나오는 불일치가 있었다). `--language`로 직접 지정하면 추론을 건너뛴다.
+- 페이지 경계를 넘는 문장 이어붙이기: 페이지 끝 줄이 문장부호(.!?:)로
+  안 끝나면(페이지 중간에 문장이 잘렸다는 뜻) 다음 페이지와 빈 줄 대신
+  줄바꿈 하나로 이어붙여, 같은 페이지 안 하드랩 줄과 동일하게 처리되게
+  한다(join_page_texts() — 이전엔 페이지를 항상 빈 줄로 이어붙여, 문장이
+  페이지 경계에서 잘렸어도 다음 페이지 첫 줄과 별개 단락으로 갈라졌다).
 - 이미지 추출: pypdf(디코딩된 바이트)와 pdfplumber(정확한 좌표)를 XObject
   이름으로 대응시켜 이미지를 파일로 저장하고, 위치에 맞춰 본문 흐름에
   마크다운 이미지 참조로 끼워 넣는다. 장식용 스페이서(너무 작은 이미지)와
@@ -38,12 +49,15 @@ pdfplumber로 단어별 (x, y) 좌표를 직접 얻어 두 가지를 처리한�
   `book.yaml`을 편집하지 않아도 `check`/`build html`만으로 챕터별 사이드바가
   생긴다). `--no-headings`로 끌 수 있다.
 
-챕터 분리는 여전히 파일 하나 안에서(위 감지된 `## ` 경계 + `split` 설정으로)
-이뤄진다 — Part_/Chapter_ 명명 규칙에 맞춘 실제 파일 자동 분할은 아직
-없다. manifest.py의 3순위 자연정렬 폴백이 단일 파일 코퍼스를 그대로
-받아들이므로, 이 모듈의 산출물은 manifest.py를 전혀 건드리지 않고도 그
-자체로 유효한 mdbook-binder 코퍼스다(`build html`/`build pdf`/`translate`
-모두 바로 이어받을 수 있다).
+챕터 분리는 기본적으로 파일 하나 안에서(위 감지된 `## ` 경계 + `split`
+설정으로) 이뤄진다. `--split-files`를 주면 그 경계에서 실제로
+`Chapter_<NN>_<제목 slug>.md` 파일 여러 개로 쪼갠다(split_body_into_chapters()) —
+Part_ 디렉터리로 감싸지는 않는다(폰트 크기 휴리스틱은 헤딩 한 단계만
+감지해 Part/Chapter 2단계 구분을 만들 근거가 없다). manifest.py의 3순위
+자연정렬 폴백이 Part_ 없이도 파일명의 "Chapter_NN_" 앞자리 숫자만으로
+올바른 순서를 잡으므로, 어느 쪽이든 이 모듈의 산출물은 manifest.py를
+전혀 건드리지 않고도 그 자체로 유효한 mdbook-binder 코퍼스다(`build
+html`/`build pdf`/`translate` 모두 바로 이어받을 수 있다).
 """
 
 from __future__ import annotations
@@ -54,7 +68,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from mdbook_binder.manifest import write_minimal_book_yaml
+from mdbook_binder.manifest import dedupe_suffix, write_minimal_book_yaml
 
 # 문장이 끝나는 문장부호로 안 끝나는 줄은 하드랩(물리적 줄바꿈)일 뿐 단락의
 # 끝이 아니라고 본다 — 다음 줄과 공백으로 이어붙인다.
@@ -119,6 +133,20 @@ _IMAGE_REF_RE = re.compile(r"^!\[[^\]]*\]\([^)]*\)$")
 # 방향으로만 보정하는 이유는 반대로 올리면(단어 사이 간격을 넓게 잡으면)
 # 정상적으로 붙어 있던 단어까지 잘못 합쳐질 위험이 더 크기 때문이다.
 _DEFAULT_X_TOLERANCE = 3.0
+# detect_text_language()가 한글/라틴 문자 수를 세는 데 쓰는 패턴. 완성형 한글
+# 음절(U+AC00~U+D7A3)만 본다 — 자모 낱자(U+3130대)는 산문에 거의 안 나오고,
+# 숫자·기호·공백은 어느 언어 문서에나 공통이라 신호가 안 된다.
+_HANGUL_RE = re.compile(r"[\uac00-\ud7a3]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+# 한글 비율이 이 값 이상이면 "ko"로 추론한다. 전체 문자 대비 절대 비율이
+# 아니라 "한글 vs 라틴 글자 수"만 비교하는 이유는, 영문 기술 문서에도 한글
+# 고유명사가, 한글 기술 문서에도 영문 약어·코드·제품명이 흔히 섞이기
+# 때문이다(숫자·기호·공백 등 언어 중립적인 문자는 비교에서 제외). 0.3은
+# 한글 문서에 영문 전문용어가 섞여도(예: API 이름이 줄줄이 나오는 개발
+# 문서) 과반에 못 미치는 한글 비율로도 "ko"를 놓치지 않을 만큼 낮게,
+# 그러면서 영문 문서에 한글 고유명사 한두 개가 섞인 정도로는 "ko"로
+# 오판하지 않을 만큼 높게 잡은 값이다.
+_MIN_HANGUL_FRACTION = 0.3
 # 이 값(페이지 표시 크기 기준, pt)보다 작은 이미지는 장식용 스페이서/구분선/
 # 트래킹 픽셀로 보고 제외한다.
 _MIN_IMAGE_DIMENSION = 20.0
@@ -139,6 +167,16 @@ _HEADING_LINE_RE = re.compile(rf"^{re.escape(_HEADING_SENTINEL)}\s+\S", re.MULTI
 # 뒤, import_pdf()가 "헤딩이 하나라도 감지됐는가"를 최종 결과물에서
 # 확인할 때 쓴다(그 시점엔 센티널이 이미 사라지고 진짜 "## "만 남는다).
 _MD_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
+# split_body_into_chapters()가 물리적 분할 시 각 챕터 제목 텍스트를 캡처하는
+# 데 쓴다 — _MD_H2_RE와 같은 마커를 보되 제목 문자열도 함께 뽑아야 해서
+# 그룹을 추가한 별도 패턴이다(하나로 합치면 "존재 여부만 확인" 용도인
+# _MD_H2_RE의 단순함이 깨진다).
+_MD_H2_CAPTURE_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
+# slugify_chapter_title()이 파일명에 안전하지 않은 문자를 "_"로 바꾸는 데
+# 쓴다. 파이썬 3의 `\W`는 유니코드 인식이라 한글(가-힣)·라틴 문자·숫자·"_"는
+# 이미 `\w`로 보존되고, 공백·구두점·"/"·":" 등 파일시스템에 문제가 될 수
+# 있는 문자만 `\W`로 걸러진다 — 한글 제목을 별도로 다룰 필요가 없다.
+_SLUG_UNSAFE_RE = re.compile(r"\W+", re.UNICODE)
 # calibrate_body_font_size()가 표본으로 쓰는 문자 크기 표본 최소 개수 —
 # 이보다 적으면(표본 부족) 최빈값이 우연에 좌우되기 쉬워 헤딩 감지 자체를
 # 건너뛴다(휴리스틱 비활성화가 오탐보다 안전하다는 원칙, calibrate_word_x_tolerance()와
@@ -785,6 +823,30 @@ def calibrate_word_x_tolerance(
     return default
 
 
+def detect_text_language(
+    text: str, *, min_hangul_fraction: float = _MIN_HANGUL_FRACTION
+) -> str:
+    """추출된 본문에서 한글 비율을 보고 book.yaml에 쓸 language를 "ko"/"en"
+    중 하나로 추론한다(순수 함수).
+
+    import_pdf()는 원래 영문 PDF만 겨냥해 만들어져 language를 항상 "en"으로
+    고정했다(모듈 docstring 참고). 하지만 language는 html_book.py/pdf_book.py에서
+    `<html lang>` 속성과 사이드바·검색 UI 문자열(manifest.LOCALE_STRINGS)을
+    정하므로, 한글 PDF를 import한 결과에 "en"을 그대로 쓰면 본문은 한글인데
+    UI 문구만 영어인 코퍼스가 만들어진다.
+
+    한글(완성형 음절, U+AC00~U+D7A3)과 라틴 알파벳 글자 수만 비교한다 — 둘 다
+    전혀 없으면(숫자·기호만 있는 극단적인 경우, 또는 표본 자체가 없는 빈
+    문서) 판단 근거가 없으므로 기존 동작과의 하위호환을 위해 "en"으로
+    폴백한다.
+    """
+    hangul = len(_HANGUL_RE.findall(text))
+    latin = len(_LATIN_RE.findall(text))
+    if hangul + latin == 0:
+        return "en"
+    return "ko" if hangul / (hangul + latin) >= min_hangul_fraction else "en"
+
+
 def _collect_page_images(pdf, pdf_path: Path) -> list[list[dict]]:
     """페이지별로 이미지 메타데이터(정확한 위치 + 디코딩된 원본 바이트 + 해시)를 수집한다.
 
@@ -1037,6 +1099,42 @@ def strip_repeated_lines(pages: list[str], *, min_fraction: float = 0.5) -> list
     ]
 
 
+def join_page_texts(pages: list[str]) -> str:
+    """페이지별 텍스트를 하나의 문자열로 합친다 — 문장이 페이지 경계에서
+    끊긴 것으로 보이면 빈 줄 대신 줄바꿈 하나로 이어붙인다(순수 함수).
+
+    이전까지는 항상 빈 줄("\\n\\n")로 페이지를 이어붙였다. clean_paragraphs()는
+    빈 줄을 "강한 단락 구분"(_process_columns()가 다단 레이아웃의 컬럼
+    전환에, _process_page()가 표/산문 전환에 쓰는 것과 같은 의미)으로 보고
+    그 앞뒤를 무조건 서로 다른 단락으로 끊는다 — 페이지 끝에서 문장이
+    마침표 없이 잘렸어도(하드랩과 똑같은 상황인데 마침 그 줄이 페이지
+    끝이었을 뿐) 다음 페이지 첫 줄과 강제로 갈라놓는 결과가 됐다.
+
+    이 함수는 각 페이지의 "마지막 줄"이 문장부호(.!?:)로 끝나는지만
+    본다(_SENTENCE_END_RE — clean_paragraphs()가 페이지 내부 하드랩 해제에
+    쓰는 것과 동일한 판정, 페이지 경계에도 똑같이 적용하는 것뿐이다).
+    끝나지 않으면 줄바꿈 하나로 이어붙여, clean_paragraphs()가 페이지
+    내부의 하드랩 줄과 똑같이 다음 줄과 공백으로 합치거나(일반 산문)
+    하이픈을 이어붙이게(_HYPHEN_BREAK_RE) 만든다. 표/이미지/헤딩/불릿/
+    코드펜스 같은 구조적 줄은 clean_paragraphs()가 그 줄 자체의 패턴만
+    보고(앞에 빈 줄이 있었는지와 무관하게) 무조건 먼저 플러시하므로, 이
+    구분 없이 "문장부호로 끝나는가"만 봐도 그런 줄을 잘못 이어붙일 위험은
+    없다.
+
+    마지막 줄이 없는(완전히 빈) 페이지는 판단 근거가 없으므로 안전하게
+    빈 줄로 유지한다.
+    """
+    if not pages:
+        return ""
+    joined = pages[0]
+    for prev_page, page in zip(pages, pages[1:]):
+        prev_lines = [ln.strip() for ln in prev_page.split("\n") if ln.strip()]
+        last_line = prev_lines[-1] if prev_lines else ""
+        sep = "\n" if last_line and not _SENTENCE_END_RE.search(last_line) else "\n\n"
+        joined += sep + page
+    return joined
+
+
 def clean_paragraphs(raw_text: str) -> str:
     """PDF 텍스트 추출 특유의 잡음을 정리해 마크다운 단락으로 되돌린다(순수 함수).
 
@@ -1056,9 +1154,13 @@ def clean_paragraphs(raw_text: str) -> str:
       불릿 분리·"#" 이스케이프 없이 그대로 보존하고 "```" 마크다운 펜스로
       감싼다
 
-    페이지 경계를 넘어 이어지는 문장은 다루지 않는다 — extract_pdf_text()가
-    페이지 텍스트를 페이지 단위로 반환하므로 여기 도달할 때는 이미 하나의
-    이어붙인 문자열이라 원래 페이지 경계 정보가 없다(Phase 2 후보).
+    페이지 경계를 넘어 이어지는 문장 자체는 이 함수 도달 전에 이미 처리돼
+    있다 — extract_pdf_text()가 페이지 텍스트를 페이지 단위로 반환하므로
+    원래 페이지 경계를 아는 것은 join_page_texts()뿐이고(이 함수에
+    도달하면 이미 하나로 이어붙인 문자열이라 더는 알 수 없다), 그 함수가
+    "페이지 끝 줄이 문장부호로 안 끝나면 빈 줄 대신 줄바꿈 하나로 이어
+    붙여 이 함수의 하드랩 해제 로직이 페이지 내부와 동일하게 타게" 만든
+    뒤 이 함수를 호출한다(import_pdf() 참고).
     """
     raw_text = _MIDLINE_BULLET_SPLIT_RE.sub("\n", raw_text)
     raw_text = _MIDLINE_STEP_SPLIT_RE.sub("\n", raw_text)
@@ -1157,6 +1259,54 @@ def clean_paragraphs(raw_text: str) -> str:
     return "\n\n".join(paragraphs)
 
 
+def slugify_chapter_title(text: str, *, max_len: int = 40) -> str:
+    """챕터 제목을 파일명에 안전한 slug로 바꾼다(순수 함수).
+
+    공백·구두점·"/"·":" 등 파일시스템에 문제가 될 수 있는 문자는 "_"로
+    바꾸고(한글·라틴 문자·숫자·"_"는 그대로 보존 — _SLUG_UNSAFE_RE 참고),
+    너무 길면 자른다. 결과가 빈 문자열이면(제목이 전부 기호뿐인 극단적인
+    경우, 예: 글머리표만 있고 텍스트가 없는 PDF 아티팩트) "untitled"로
+    폴백한다 — split_body_into_chapters()가 만든 챕터는 전부 실제 파일로
+    쓰이므로, 빈 slug를 그대로 두면 디렉터리 경로("out_dir/_.md")가 되거나
+    다른 챕터와 충돌할 위험이 있다.
+    """
+    slug = _SLUG_UNSAFE_RE.sub("_", text.strip()).strip("_")
+    slug = slug[:max_len].strip("_")
+    return slug or "untitled"
+
+
+def split_body_into_chapters(body: str, *, doc_title: str) -> list[tuple[str, str]]:
+    """감지된 "## " 경계로 본문을 (챕터 제목, 챕터 내용) 목록으로 쪼갠다(순수 함수).
+
+    각 "## 제목" 줄을 그 챕터의 제목으로 삼고, 다음 "## "(또는 문서 끝)
+    전까지를 내용으로 묶는다. 첫 "## " 이전에 내용이 있으면(표지·서문 등
+    헤딩 감지 이전의 도입부) doc_title을 제목으로 쓰는 챕터를 맨 앞에
+    추가한다 — 그 내용을 조용히 버리면 PDF에 실제 있던 텍스트가 변환
+    결과에서 사라지므로, 어느 챕터에도 안 들어가는 내용을 만들지 않는다는
+    원칙(filter_garbled_words() 등 다른 "관대한 처리" 함수들과 동일한
+    태도)을 따른다. "## "가 하나도 없으면 전체를 doc_title 챕터 하나로
+    반환한다 — 호출부(import_pdf())는 보통 헤딩이 감지됐을 때만 이 함수를
+    부르지만, 독립적으로 호출돼도 안전하게 동작해야 한다.
+    """
+    matches = list(_MD_H2_CAPTURE_RE.finditer(body))
+    if not matches:
+        return [(doc_title, body)]
+
+    chapters: list[tuple[str, str]] = []
+    lead = body[: matches[0].start()].strip()
+    if lead:
+        chapters.append((doc_title, lead))
+
+    for i, m in enumerate(matches):
+        chapter_title = m.group(1).strip()
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        content = body[start:end].strip()
+        chapters.append((chapter_title, content))
+
+    return chapters
+
+
 def import_pdf(
     pdf_path: Path,
     out_dir: Path,
@@ -1164,8 +1314,10 @@ def import_pdf(
     title: str | None = None,
     extract_images: bool = True,
     detect_chapter_headings: bool = True,
-) -> Path:
-    """PDF_PATH를 단일 평면 마크다운 + 최소 book.yaml(language: en)로 out_dir에 쓴다.
+    language: str | None = None,
+    split_files: bool = False,
+) -> Path | list[Path]:
+    """PDF_PATH를 마크다운 코퍼스 + 최소 book.yaml로 out_dir에 쓴다.
 
     extract_images=True(기본)면 out_dir/images/에 이미지를 저장하고 본문
     흐름에 위치에 맞춰 끼워 넣는다 — html_book.py의 base64 이미지 임베드가
@@ -1173,35 +1325,68 @@ def import_pdf(
     바로 이어붙여도 이미지가 그대로 살아있다.
 
     detect_chapter_headings=True(기본)면 폰트 크기 기반으로 챕터 제목
-    후보를 찾아 "## " 마커를 붙인다(extract_pdf_text() 참고). 하나라도
-    감지되면 book.yaml에 `split: {files: [<파일명>], heading_level: 2}`도
-    함께 써서, 곧바로 `build html`만 돌려도 챕터별 사이드바 섹션이 생기게
-    한다(manifest.resolve_split_targets()/html_book.build_html() 소비) —
-    감지된 게 없으면(표본 부족·본문과 헤딩 폰트 크기가 거의 같은 문서 등)
-    기존과 동일하게 language만 있는 book.yaml을 쓴다. 감지된 경계가
-    부정확하면 .md 파일의 "## " 마커를 손으로 고친 뒤 다시 빌드하면 된다
-    (파일을 물리적으로 쪼갤 필요 없음).
+    후보를 찾아 "## " 마커를 붙인다(extract_pdf_text() 참고). 감지된 게
+    없으면(표본 부족·본문과 헤딩 폰트 크기가 거의 같은 문서 등) split_files
+    값과 무관하게 항상 단일 평면 파일로 쓴다 — 쪼갤 경계 자체가 없다.
 
-    Part_/Chapter_ 명명 규칙에 맞춘 실제 파일 자동 분할은 여전히 스코프
-    밖이다. 반환값은 생성된 .md 파일 경로.
+    split_files=False(기본)면 하나라도 감지됐을 때 book.yaml에
+    `split: {files: [<파일명>], heading_level: 2}`를 함께 써서, 곧바로
+    `build html`만 돌려도 챕터별 사이드바 섹션이 생기게 한다
+    (manifest.resolve_split_targets()/html_book.build_html() 소비) — 파일은
+    여전히 하나다. split_files=True면 그 경계에서 실제로 여러 .md 파일로
+    쪼갠다(split_body_into_chapters()) — `Chapter_<NN>_<제목 slug>.md`로
+    out_dir에 직접 쓴다(Part_ 디렉터리로 감싸지 않는다 — 폰트 크기 휴리스틱은
+    헤딩 한 단계만 감지하므로 Part/Chapter 2단계 구분을 만들 근거가 없고,
+    manifest.py의 3순위 자연정렬 폴백이 Part_ 없이도 파일명의 "Chapter_NN_"
+    앞자리 숫자만으로 올바른 순서를 잡아 바로 빌드 가능한 코퍼스가 된다).
+    감지된 경계가 부정확하면 — split_files=False로 다시 돌려 단일 파일의
+    "## " 마커를 손으로 고친 뒤 split_files=True로 재시도하거나, 쪼개진
+    .md 파일들을 직접 합치고 고치면 된다(둘 다 일반 마크다운 파일이라
+    특별한 도구가 필요 없다).
+
+    language를 지정하지 않으면(기본) 추출된 본문에서 detect_text_language()로
+    "ko"/"en"을 자동 추론해 book.yaml에 쓴다. 지정하면 그 값을 그대로 쓴다
+    (휴리스틱이 짧은 문서나 코드/수식 위주 PDF에서 틀릴 수 있으므로 직접
+    지정할 수 있는 탈출구를 둔다).
+
+    반환값은 split_files=True이고 실제로 여러 파일로 쪼개졌으면 생성된
+    .md 파일 경로 목록(문서 순서), 그 외에는(split_files=False, 또는
+    True여도 헤딩이 감지되지 않아 쪼갤 게 없던 경우) 단일 .md 파일 경로다.
     """
     images_dir = out_dir / "images" if extract_images else None
     pages = strip_repeated_lines(
         extract_pdf_text(pdf_path, images_dir=images_dir, detect_headings=detect_chapter_headings)
     )
-    body = clean_paragraphs("\n\n".join(pages))
+    body = clean_paragraphs(join_page_texts(pages))
+    resolved_language = language or detect_text_language(body)
 
     stem = title or pdf_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
+    has_headings = bool(_MD_H2_RE.search(body))
+
+    if split_files and has_headings:
+        chapters = split_body_into_chapters(body, doc_title=stem)
+        width = max(2, len(str(len(chapters))))
+        seen_slugs: dict[str, int] = {}
+        written: list[Path] = []
+        for i, (chapter_title, content) in enumerate(chapters, start=1):
+            base_slug = slugify_chapter_title(chapter_title)
+            slug = f"{base_slug}{dedupe_suffix(base_slug, seen_slugs)}"
+            chapter_path = out_dir / f"Chapter_{i:0{width}d}_{slug}.md"
+            chapter_path.write_text(f"# {chapter_title}\n\n{content}\n", encoding="utf-8")
+            written.append(chapter_path)
+        write_minimal_book_yaml(out_dir / "book.yaml", language=resolved_language)
+        return written
+
     md_path = out_dir / f"{stem}.md"
     md_path.write_text(f"# {stem}\n\n{body}\n", encoding="utf-8")
 
-    if _MD_H2_RE.search(body):
+    if has_headings:
         write_minimal_book_yaml(
             out_dir / "book.yaml",
-            language="en",
+            language=resolved_language,
             split={"files": [md_path.name], "heading_level": 2},
         )
     else:
-        write_minimal_book_yaml(out_dir / "book.yaml", language="en")
+        write_minimal_book_yaml(out_dir / "book.yaml", language=resolved_language)
     return md_path

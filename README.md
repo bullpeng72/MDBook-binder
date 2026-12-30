@@ -133,7 +133,7 @@ MDBook-binder/
 │       ├── vendor/              # 번들: mermaid.min.js·Noto Sans KR 폰트·Tailwind·EasyMDE·Font Awesome·marked.js(오프라인용)
 │       └── editor/              # 편집 SPA (index.html/editor.css/editor.js)
 └── tests/
-    ├── test_cli.py               # CLI 옵션 배선·에러 메시지 (17건)
+    ├── test_cli.py               # CLI 옵션 배선·에러 메시지 (22건)
     ├── test_manifest.py          # 3단계 순서 해석 + split 설정 파싱/해석 + dedupe_suffix (25건)
     ├── test_chapter_split.py     # H2 경계 탐지·분할(펜스/raw HTML/blockquote 보호) (9건)
     ├── test_html_book.py         # 섹션 id 충돌 회피·이미지 임베드·챕터 간 링크 재작성·가상 분할 (18건)
@@ -144,7 +144,7 @@ MDBook-binder/
     ├── test_mermaid_wrap.py      # 라벨 자동 줄바꿈 (12건)
     ├── test_theme.py             # 색상 테마 프리셋 + book.yaml/--color 연동 (8건)
     ├── test_pdf_book.py          # PDF 페이지 경계 계산 + 상호참조·누락 이미지 처리 (32건)
-    ├── test_pdf_import.py        # 컬럼/표/불릿/이미지 추출 + 헤딩 감지 + 코드 블록 감지 (104건)
+    ├── test_pdf_import.py        # 컬럼/표/불릿/이미지 추출 + 헤딩 감지 + 코드 블록 감지 (133건)
     ├── test_render.py            # md_to_html 블록 보호·콜아웃·표 렌더링 (14건)
     ├── test_translation.py       # 청크 분할·블록 보호·k2e/e2k 검증·재시도·resume (95건)
     └── test_server.py            # 웹 에디터 Flask API (12건)
@@ -388,7 +388,7 @@ Mermaid 원본 소스·콜아웃 마커·챕터 간 상대경로 링크는 빌�
 ### PDF 임포트 — import
 
 ```bash
-mdbook-binder import <PDF_경로> <출력_디렉토리> [--title TEXT] [--no-images] [--no-headings]
+mdbook-binder import <PDF_경로> <출력_디렉토리> [--title TEXT] [--no-images] [--no-headings] [--language ko|en] [--split-files]
 ```
 
 `pip install "mdbook-binder[pdf]"`(pdfplumber/pypdf/pillow)가 필요하다.
@@ -405,6 +405,8 @@ PDF만 지원한다 — `.pdf`가 아니면 바로 에러로 안내한다. docx 
 | `--title TEXT` | 제목/파일명 오버라이드 | PDF 파일명 |
 | `--no-images` | 이미지 추출 없이 텍스트만 뽑는다 | 이미지 추출함 |
 | `--no-headings` | 폰트 크기 기반 챕터 제목 자동 감지를 끈다 | 감지함 |
+| `--language TEXT` | `book.yaml`의 `language` 오버라이드 | 추출된 본문의 한글/라틴 문자 비율로 ko/en 자동 추론 |
+| `--split-files` | 감지된 챕터 제목 경계에서 `Chapter_NN_*.md` 파일 여러 개로 실제 분할 | 끔(단일 파일 + 가상 분할) |
 
 **동작**
 
@@ -429,21 +431,52 @@ PDF만 지원한다 — `.pdf`가 아니면 바로 에러로 안내한다. docx 
   분할](#import-결과물을-챕터별로-분리하기--사이드바-챕터-링크-만들기)이
   추가 조치 없이 적용된다. 휴리스틱이라 부정확할 수 있다 —
   `--no-headings`로 끄거나 `.md`의 `## ` 마커를 직접 손으로 고친다.
-- 전체 PDF를 파일 하나로 추출한다 — Part_/Chapter_ 명명 규칙에 맞춘
-  실제 파일 자동 분할은 지원하지 않는다. 결과는 그 자체로 `build
-  html`/`build pdf`/`translate`가 바로 받는 유효한 코퍼스다.
+- 기본적으로 전체 PDF를 파일 하나로 추출한다(위 가상 분할). **`--split-files`를
+  주면 감지된 경계에서 실제로 여러 `.md` 파일로 쪼갠다** —
+  `OUT_DIR/Chapter_01_<제목>.md`, `Chapter_02_<제목>.md`... 형태로 직접
+  쓴다(Part_ 디렉터리로 감싸지는 않는다 — 폰트 크기 휴리스틱은 헤딩 한
+  단계만 감지해 Part/Chapter 2단계 구분을 만들 근거가 없다). 파일명의
+  "Chapter_NN_" 앞자리 숫자만으로 [3순위 자연정렬
+  폴백](#파일명코퍼스-구조로-순서-자동-인식하기)이 올바른 순서를 잡으므로
+  바로 `build html`/`build pdf`가 가능하다. 첫 헤딩 이전에 표지·서문
+  텍스트가 있으면 버려지지 않고 문서 제목을 단 챕터로 보존된다. 결과는
+  (분할 여부와 무관하게) 그 자체로 `build html`/`build pdf`/`translate`가
+  바로 받는 유효한 코퍼스다.
 - 텍스트 레이어가 없는 스캔 PDF는 지원하지 않는다 — OCR 기능은 없다.
+- **`book.yaml`의 `language`를 본문의 한글/라틴 문자 비율로 자동
+  추론한다**(`ko`/`en`) — `language`는 `build html`/`build pdf`에서
+  `<html lang>`과 사이드바·검색 UI 문구(한국어/영어)를 결정하므로, 한글
+  PDF를 임포트한 결과가 본문은 한글인데 UI만 영어로 나오는 불일치를
+  막는다. 짧은 문서나 코드/수식 위주 PDF처럼 휴리스틱이 틀릴 수 있는
+  경우 `--language`로 직접 지정한다.
 
 ### import 결과물을 챕터별로 분리하기 — 사이드바 챕터 링크 만들기
 
-`import`는 PDF 전체를 단일 마크다운 파일 하나로 추출한다(Part_/
-Chapter_ 명명 규칙에 맞춘 실제 파일 자동 분할은 미지원). 사이드바는
-기본적으로 파일 하나당 하나씩 생기지만, `import`가 [폰트 크기로 챕터
-제목을 자동 감지](#pdf-임포트--import)해 `book.yaml`에 `split` 설정을
-함께 쓰므로 대부분 추가 조치 없이 챕터별로 나뉜다. 감지가 부정확하면
-아래 방법으로 직접 고친다.
+`import`는 기본적으로 PDF 전체를 단일 마크다운 파일 하나로 추출한다.
+사이드바는 기본적으로 파일 하나당 하나씩 생기지만, `import`가 [폰트
+크기로 챕터 제목을 자동 감지](#pdf-임포트--import)해 `book.yaml`에
+`split` 설정을 함께 쓰므로 대부분 추가 조치 없이 챕터별로 나뉜다.
+실제로 여러 `.md` 파일로 쪼개고 싶거나 감지가 부정확하면 아래 방법
+중 하나로 고친다.
 
-**1. `book.yaml`의 `split` — 파일은 그대로, 빌드 시점에만 쪼갠다(권장)**
+**1. `import --split-files` — 감지된 경계에서 실제 파일로 분할(권장)**
+
+```bash
+mdbook-binder import ./book.pdf ./corpus --split-files
+```
+
+`import` 시점에 `Chapter_01_<제목>.md`, `Chapter_02_<제목>.md`...
+형태로 `OUT_DIR`에 직접 쓴다(Part_ 디렉터리로 감싸지 않는다 — 폰트
+크기 휴리스틱은 헤딩 한 단계만 감지해 Part/Chapter 2단계 구분을 만들
+근거가 없다). 파일명의 "Chapter_NN_" 앞자리 숫자만으로 3순위
+자연정렬 폴백이 올바른 순서를 잡아 바로 `build html`/`build pdf`가
+가능하다. 첫 헤딩 이전의 표지·서문 텍스트는 버려지지 않고 문서
+제목을 단 챕터로 보존된다. 감지가 부정확했다면 `--split-files` 없이
+다시 `import`해 단일 파일의 `## ` 마커를 손으로 고친 뒤
+`--split-files`로 재시도하거나, 쪼개진 `.md` 파일들을 직접 합치고
+고친다.
+
+**2. `book.yaml`의 `split` — 파일은 그대로, 빌드 시점에만 쪼갠다**
 
 ```yaml
 split:
@@ -451,29 +484,30 @@ split:
   heading_level: 2         # 기본값 2(= "## "). 생략 가능
 ```
 
-소스를 건드리지 않고 지정 헤딩 레벨(기본 H2) 경계마다 섹션을 나눈다 —
-`build html`은 사이드바 링크로, `build pdf`는 개별 모드에서 조각마다
-별도 PDF(충돌 시 `-2`/`-3` 자동 부여), 병합 모드에서 조각마다 별도
-북마크를 만든다. H2는 각 조각의 H1로 자동 승격되고, 펜스 코드·
-`@@HTML_START@@` raw HTML·blockquote 코드펜스 안의 `## `는 경계로
-오인하지 않는다. 해당 레벨 헤딩이 없으면 조용히 기존 동작(파일 1개 =
-섹션 1개)으로 폴백한다. 단, 상호참조 링크는(HTML 빌드에서만 해당 —
-PDF는 챕터 간 링크 재작성을 하지 않는다) 첫 조각으로만 연결된다 —
-특정 하위 챕터로 바로 연결하려면 2번처럼 실제 파일을 쪼갠다.
+`--split-files` 없이 `import`한 단일 파일에 자동으로 붙는 기본
+설정이다. 소스를 건드리지 않고 지정 헤딩 레벨(기본 H2) 경계마다
+섹션을 나눈다 — `build html`은 사이드바 링크로, `build pdf`는 개별
+모드에서 조각마다 별도 PDF(충돌 시 `-2`/`-3` 자동 부여), 병합
+모드에서 조각마다 별도 북마크를 만든다. H2는 각 조각의 H1로 자동
+승격되고, 펜스 코드·`@@HTML_START@@` raw HTML·blockquote 코드펜스
+안의 `## `는 경계로 오인하지 않는다. 해당 레벨 헤딩이 없으면 조용히
+기존 동작(파일 1개 = 섹션 1개)으로 폴백한다. 단, 상호참조 링크는(HTML
+빌드에서만 해당 — PDF는 챕터 간 링크 재작성을 하지 않는다) 첫
+조각으로만 연결된다 — 특정 하위 챕터로 바로 연결하려면 1번처럼 실제
+파일을 쪼갠다.
 
-**2. 마크다운 직접 편집 — 실제 파일을 쪼개고 싶을 때**
+**3. 마크다운 직접 편집 — `import` 없이 이미 있는 코퍼스를 쪼갤 때**
 
-`import`가 만든 `.md`를 원래 장/절 헤딩 경계마다 잘라 별도 파일로
-저장한다(각 파일은 H1 하나로 시작 — 원래 H2를 H1로 올린다).
-`Part_I_.../Chapter_01_제목.md` 명명 규칙을 따르면 순서가 자동
-인식되고, 아니면 `order.files`로 직접 나열한다. 이미지는 같은
-디렉토리에 있으면 그대로 유효하다. `check`로 확인한 뒤 `build html`로
-다시 빌드한다.
+기존 `.md`를 원래 장/절 헤딩 경계마다 잘라 별도 파일로 저장한다(각
+파일은 H1 하나로 시작 — 원래 H2를 H1로 올린다). `Part_I_.../
+Chapter_01_제목.md` 명명 규칙을 따르면 순서가 자동 인식되고, 아니면
+`order.files`로 직접 나열한다. 이미지는 같은 디렉토리에 있으면 그대로
+유효하다. `check`로 확인한 뒤 `build html`로 다시 빌드한다.
 
-**3. `edit` 웹 에디터 — 기존 챕터를 다듬는 용도, 새 챕터 생성은 불가**
+**4. `edit` 웹 에디터 — 기존 챕터를 다듬는 용도, 새 챕터 생성은 불가**
 
 `edit`는 빌드된 HTML의 기존 섹션만 다룬다. 섹션을 새로 만드는 기능은
-없으므로, 분할은 반드시 1번 또는 2번으로 빌드 이전에 끝낸다.
+없으므로, 분할은 반드시 위 1~3번으로 빌드 이전에 끝낸다.
 
 ### 로컬 LLM 번역 — translate
 
@@ -520,6 +554,15 @@ mdbook-binder translate <코퍼스_루트> <출력_디렉토리> --direction k2e
 - 모델이 없어도 자동으로 pull하지 않는다 — `ollama pull <모델>`을 직접
   실행해야 한다. `--check-only`로 번역 전에 연결·모델 상태만 먼저
   확인할 수 있다.
+- **지정한 모델명이 서버에 정확히 없어도, 콜론(`:`) 앞 모델 패밀리
+  이름이 같은 설치된 모델이 있으면 그걸로 완화 매칭해 대신 쓴다**(예:
+  `--model qwen3.6:35b`를 줬는데 서버엔 `qwen3.6:35b-mlx`만 있는 경우 —
+  Ollama 서버가 빌드/버전에 따라 태그를 다르게 돌려주는 사례가
+  실사용에서 확인됐다). 이때 `ℹ️ 요청한 모델 '...'을 찾지 못해
+  '...'을 대신 씁니다`를 출력한다. `check`/`translate --check-only`의
+  "설치 여부 판정"과 실제 번역 호출이 항상 같은 매칭 규칙을 쓰므로,
+  사전 점검은 통과했는데 실제 호출만 서버가 모르는 이름이라 실패하는
+  불일치가 생기지 않는다.
 - **`--resume`으로 중단 후 이어할 수 있다** — `OUT_DIR`에 이미 결과
   파일이 있는 챕터는 건너뛴다. 재시도 후에도 청크가 미완료였던
   챕터(k2e는 한글 잔존, e2k는 원문 그대로 에코된 청크)는
@@ -678,7 +721,7 @@ mdbook-binder build html ~/corpus-ko
 
 ```bash
 pip install -e ".[dev,pdf,editor,translate]"
-pytest tests/ -q      # 389개 테스트 (cli 17 + manifest 25 + chapter_split 9 + html_book 18 + check 14 + editor 20 + imgembed 3 + mermaid_prerender 6 + mermaid_wrap 12 + theme 8 + pdf_book 32 + pdf_import 104 + render 14 + translation 95 + server 12)
+pytest tests/ -q      # 423개 테스트 (cli 22 + manifest 25 + chapter_split 9 + html_book 18 + check 14 + editor 20 + imgembed 3 + mermaid_prerender 6 + mermaid_wrap 12 + theme 8 + pdf_book 32 + pdf_import 133 + render 14 + translation 95 + server 12)
 ruff check src tests
 ```
 
@@ -709,10 +752,10 @@ ruff check src tests
   챕터를 별개로 렌더링한 뒤 병합하는 구조라 다른 챕터의 앵커 대상이
   존재하지 않는다 — 죽은 `.md` 링크로 남기는 대신 텍스트만 남기고
   링크는 없앤다.
-- **`import`는 Part_/Chapter_ 파일 자동 분할을 지원하지 않는다**:
-  PDF 전체를 파일 하나로 추출하고, 대신 폰트 크기로 챕터 제목을
-  감지해 `split` 설정을 자동으로 붙인다(휴리스틱이라 부정확할 수
-  있음 — [직접
+- **`import`의 챕터 제목 감지는 폰트 크기 휴리스틱이라 부정확할 수
+  있다**: 기본적으로는 PDF 전체를 파일 하나로 추출하고 `split` 설정만
+  자동으로 붙이며, `--split-files`를 주면 감지된 경계에서 실제
+  파일로도 쪼갤 수 있다(둘 다 같은 감지 결과에 의존 — [직접
   분리하기](#import-결과물을-챕터별로-분리하기--사이드바-챕터-링크-만들기)
   참고). 스캔 PDF(OCR 없음), 복잡한 다단 표, 코드 블록의 들여쓰기·
   굵게/기울임도 지원하지 않는다.
@@ -724,6 +767,58 @@ ruff check src tests
 ---
 
 ## 변경이력
+
+### 0.5.8 (2026-12-30) — PDF 기본 색상 teal·풀페이지 스크린샷 청크 분할·import 개선 3건
+
+- **feat**: `build html`/`build pdf`에서 `--color`·`book.yaml color` 모두 지정하지
+  않았을 때 기본 강조색을 `teal`로 변경(이전엔 색 미지정 시 테마 CSS 자체가
+  주입되지 않아 `html_book.css` 원본 색(purple)이 사실상 기본값이었음)
+- **feat**: `--color` 도움말에 선택 가능한 색상 7종(`blue, gray, green, orange,
+  purple, red, teal`)을 모두 나열하고 기본값 표기를 teal로 갱신
+- **fix**: PDF에서 한 페이지보다 큰 스크린샷(`<img>`)이 `break-inside:avoid`를
+  지킬 수 없어, 텍스트 뒤 빈 공간이 남고 이미지는 다음 페이지부터 표시되거나
+  이미지 뒤 텍스트가 다음 페이지 하단에만 몰리던 문제 — Mermaid 다이어그램에만
+  있던 "페이지 경계를 인식해 실제 남은 공간에 맞춰 청크로 쪼개는" 로직을 일반
+  이미지에도 확장 적용(한 페이지에 들어가는 이미지는 그대로 둠)
+- **fix**: 위 청크 분할에 쓰이는 1차 렌더링 패스가 `page.set_content()`로 열려
+  있어 같은 디렉터리의 로컬 `file://` 이미지 자체를 불러오지 못하던(Chromium
+  "Not allowed to load local resource") 잠재 버그 — `goto(file://...)`로 전환해
+  해결
+- **fix**: 폭이 넘치는 표를 `transform: scale()`로 축소하던 방식이 Chromium의
+  인쇄 페이지 나눔 엔진과 충돌해 표 뒤 내용이 빈 페이지로 밀리던 문제 — 글자
+  크기·셀 패딩 기반 축소로 교체(`transform` 미사용)
+- **fix**: `import`가 `book.yaml`의 `language`를 PDF 내용과 무관하게 항상
+  `en`으로 고정해 쓰던 문제 — `language`는 `build html`/`build pdf`에서
+  `<html lang>`과 사이드바·검색 UI 문구를 결정하므로, 한글 PDF를
+  `import`하면 본문은 한글인데 UI만 영어로 나오는 코퍼스가 만들어졌다.
+  이제 추출된 본문의 한글/라틴 문자 비율로 `ko`/`en`을 자동 추론한다.
+  `--language` 옵션으로 직접 지정도 가능(지정 시 자동 추론은 건너뜀).
+- **fix**: `import`가 페이지별 텍스트를 항상 빈 줄("\n\n" — 다단 레이아웃의
+  컬럼 전환·표/산문 전환과 같은 "강한 단락 구분")로 이어붙여, 문장이
+  페이지 끝에서 마침표 없이 잘렸어도(하드랩과 동일한 상황) 다음 페이지
+  첫 줄과 무조건 별개 단락으로 갈라지던 문제 — `clean_paragraphs()`
+  docstring에 "Phase 2 후보"로 이미 표시돼 있던 항목. 새 `join_page_texts()`가
+  페이지 끝 줄이 문장부호(.!?:)로 끝나는지만 보고, 안 끝나면 빈 줄 대신
+  줄바꿈 하나로 이어붙여 페이지 내부 하드랩과 동일하게 처리되게 한다
+  (단어 중간 하이픈 개행이 페이지 경계에 걸친 경우도 함께 해결됨).
+  표/이미지/헤딩/불릿/코드펜스 등 구조적 줄은 `clean_paragraphs()`가 그
+  줄 자체의 패턴만 보고 무조건 먼저 플러시하므로 영향받지 않는다.
+- **feat**: `import`에 `--split-files` 옵션 추가 — 감지된 챕터 제목 경계에서
+  단일 파일 가상 분할(`book.yaml`의 `split:`) 대신 OUT_DIR에
+  `Chapter_NN_<제목 slug>.md` 파일 여러 개로 실제 분할한다(Part_ 디렉터리로
+  감싸지는 않는다 — 폰트 크기 휴리스틱은 헤딩 한 단계만 감지해 Part/Chapter
+  2단계 구분을 만들 근거가 없고, 파일명의 "Chapter_NN_" 앞자리 숫자만으로
+  manifest.py의 3순위 자연정렬 폴백이 올바른 순서를 잡아 바로 빌드 가능한
+  코퍼스가 된다). 첫 헤딩 이전의 표지·서문 텍스트는 버려지지 않고 문서
+  제목 챕터로 보존된다.
+- 회귀 테스트 34건 추가(총 423개) — `detect_text_language()` 단위 테스트 7건,
+  `join_page_texts()` 단위 테스트 7건 + `clean_paragraphs()`와의 전체 경로
+  테스트, `slugify_chapter_title()`/`split_body_into_chapters()` 단위
+  테스트 10건, CLI 배선 테스트 7건, `import_pdf()` 통합 테스트(언어
+  오버라이드·물리적 분할·분할 비활성 폴백) 3건. 실제 Playwright로 생성한
+  한글/영문 PDF, 3페이지에 걸쳐 문장이 잘리는 PDF, 페이지 경계에 진짜
+  단락 구분이 있는 PDF로 `mdbook-binder import` 전체 파이프라인도 각각
+  수동 검증.
 
 ### 0.5.7 (2026-09-10) — 사이드바 `&` 이스케이프 + FIPS 환경 import 크래시
 
