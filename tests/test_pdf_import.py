@@ -13,6 +13,7 @@ from mdbook_binder.pdf_import import (
     _detect_document_bullet_chars,
     _filter_repeated_images,
     _group_into_rows,
+    _heading_matches_outside_fences,
     _is_code_row,
     _mark_heading_words,
     _row_groups,
@@ -1002,6 +1003,33 @@ class TestSplitBodyIntoChapters:
 
     def test_empty_body_with_no_headings_returns_single_empty_chapter(self):
         assert split_body_into_chapters("", doc_title="My Book") == [("My Book", "")]
+
+    def test_ignores_heading_marker_literally_inside_code_fence(self):
+        """코드펜스 안의 리터럴 "## " 줄(마크다운 문법을 설명하는 PDF 등)은
+        챕터 경계로 오인하면 안 된다 — chapter_split.py의
+        find_heading_boundaries()가 build html/pdf 경로에서 이미 펜스 블록을
+        피하는 것과 같은 보호가 import 직후 분할에도 있어야 한다(실사용
+        재현됨: 닫는 펜스 없는 챕터 + 코드 안 문자열이 챕터 제목이 되는 버그)."""
+        body = (
+            "## Chapter One\n\n"
+            "Body text.\n\n"
+            "```\n"
+            "## not a real heading\n"
+            "print('hello')\n"
+            "```\n\n"
+            "More body text.\n\n"
+            "## Chapter Two\n\n"
+            "Second chapter text."
+        )
+        result = split_body_into_chapters(body, doc_title="Book")
+        assert result == [
+            (
+                "Chapter One",
+                "Body text.\n\n```\n## not a real heading\nprint('hello')\n```\n\nMore body text.",
+            ),
+            ("Chapter Two", "Second chapter text."),
+        ]
+        assert len(_heading_matches_outside_fences(body)) == 2
 
 
 def test_import_pdf_produces_buildable_corpus(tmp_path: Path):

@@ -57,6 +57,19 @@ def create_app(
     html_editor = BookHTMLEditor(html_path)
     image_editor = ImageEditor(html_path)
 
+    def _is_allowed_image_path(path: Path) -> bool:
+        """path가 편집 중인 HTML 인근(또는 업로드 폴더) 안에 있는지 확인한다.
+
+        문자열 startswith 비교는 "/foo/book"과 "/foo/book_evil" 같은 형제
+        디렉토리를 구분 못 해 화이트리스트를 우회당한다 — 경로 구성요소
+        단위로 비교하는 is_relative_to()를 쓴다(/api/images/serve와 동일
+        규칙). 서버가 읽을 수 있는 임의의 경로를 "이미지"로 등록하게
+        해주던 /api/images/<idx>/replace의 누락을 막기 위해 공유 헬퍼로
+        뺐다 — 한쪽만 고치고 다른 쪽을 빠뜨리는 일이 없도록.
+        """
+        allowed_roots = [Path(html_path).parent.resolve(), upload_dir.resolve()]
+        return any(path.is_relative_to(r) for r in allowed_roots)
+
     # ------------------------------------------------------------------ #
     #  SPA
     # ------------------------------------------------------------------ #
@@ -141,8 +154,17 @@ def create_app(
             caption = body.get("caption", "")
             if not image_path:
                 return jsonify({"error": "No image path provided"}), 400
-            if not image_path.startswith("data:") and not Path(image_path).exists():
-                return jsonify({"error": "Image file not found"}), 400
+            if not image_path.startswith("data:"):
+                # /api/images/serve·/api/images/<idx>/replace와 같은 화이트리스트
+                # 검사 — 이게 없으면 book 디렉터리 밖 임의 파일(예: ~/.ssh/id_rsa)을
+                # "추가할 이미지"로 지정해 저장 시 base64로 그대로 HTML에
+                # 박아 넣는 임의 파일 읽기(실사용 재현·확인됨)가 가능했다.
+                resolved = Path(image_path).resolve()
+                if not _is_allowed_image_path(resolved):
+                    return jsonify({"error": "Forbidden"}), 403
+                if not resolved.exists():
+                    return jsonify({"error": "Image file not found"}), 400
+                image_path = str(resolved)
             ok = html_editor.stage_add_image(section_id, image_path, caption)
             if not ok:
                 return jsonify({"error": f"Section not found: {section_id}"}), 404
@@ -239,9 +261,14 @@ def create_app(
         try:
             body = request.get_json(force=True)
             new_path = body.get("path", "")
-            if not new_path or not Path(new_path).exists():
+            if not new_path:
                 return jsonify({"error": "Invalid image path"}), 400
-            if not image_editor.replace_image(img_idx, new_path):
+            resolved = Path(new_path).resolve()
+            if not _is_allowed_image_path(resolved):
+                return jsonify({"error": "Forbidden"}), 403
+            if not resolved.exists():
+                return jsonify({"error": "Invalid image path"}), 400
+            if not image_editor.replace_image(img_idx, str(resolved)):
                 return jsonify({"error": "Replace failed"}), 400
             return jsonify({"success": True})
         except Exception as exc:
@@ -348,11 +375,7 @@ def create_app(
             return "Missing path", 400
 
         img_path = Path(path_str).resolve()
-        allowed_roots = [Path(html_path).parent.resolve(), upload_dir.resolve()]
-        # 문자열 startswith 비교는 "/foo/book"과 "/foo/book_evil" 같은 형제
-        # 디렉토리를 구분 못 해 화이트리스트를 우회당한다 — 경로 구성요소
-        # 단위로 비교하는 is_relative_to()를 써야 한다.
-        if not any(img_path.is_relative_to(r) for r in allowed_roots):
+        if not _is_allowed_image_path(img_path):
             return "Forbidden", 403
         if not img_path.exists():
             return "Not found", 404

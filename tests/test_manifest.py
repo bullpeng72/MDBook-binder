@@ -75,6 +75,30 @@ def test_part_chapter_convention_orders_by_roman_numeral(tmp_path: Path):
     assert parts == ["Part_I_first", "Part_II_second", "Part_III_third"]
 
 
+def test_part_chapter_convention_orders_roman_numerals_past_ten(tmp_path: Path):
+    """Part XI 이상은 I~X만 담은 조견표에 없어 전부 같은 보정값(99)으로 묶여
+    상대 순서가 디렉터리 순회 순서에 좌우되던 버그(실사용 재현 — Part XIII까지
+    있는 코퍼스를 빌드하려면 별도 몽키패치로 우회해야 했다)."""
+    _write(tmp_path, "Part_XIII_c13/Chapter_01_x.md")
+    _write(tmp_path, "Part_I_c1/Chapter_01_x.md")
+    _write(tmp_path, "Part_XI_c11/Chapter_01_x.md")
+    _write(tmp_path, "Part_X_c10/Chapter_01_x.md")
+    _write(tmp_path, "Part_II_c2/Chapter_01_x.md")
+    _write(tmp_path, "Part_XII_c12/Chapter_01_x.md")
+
+    chapters = resolve(tmp_path, config=None)
+
+    parts = [c.path.parent.name for c in chapters]
+    assert parts == [
+        "Part_I_c1",
+        "Part_II_c2",
+        "Part_X_c10",
+        "Part_XI_c11",
+        "Part_XII_c12",
+        "Part_XIII_c13",
+    ]
+
+
 def test_back_matter_and_appendix_ordered_after_parts(tmp_path: Path):
     """9x_ 접두사 후주와 Appendix/는 Part 챕터들 뒤에 온다(정면 회귀 대상 버그)."""
     _write(tmp_path, "00_intro.md")

@@ -105,6 +105,68 @@ def test_serve_image_rejects_path_outside_allowed_roots(tmp_path: Path):
         outside.unlink()
 
 
+def test_replace_image_rejects_path_outside_allowed_roots(tmp_path: Path):
+    """/api/images/serve와 같은 화이트리스트가 이 엔드포인트엔 빠져 있던 버그
+    (실사용 재현) — exists()만 보고 서버가 읽을 수 있는 아무 경로나 "교체
+    이미지"로 등록해 버렸다."""
+    html_path = _build_two_chapter_book(tmp_path)
+    outside = tmp_path.parent / "secret.png"
+    outside.write_bytes(_PNG_BYTES)
+    try:
+        client = create_app(str(html_path)).test_client()
+        resp = client.post("/api/images/1/replace", json={"path": str(outside)})
+
+        assert resp.status_code == 403
+    finally:
+        outside.unlink()
+
+
+def test_replace_image_allows_file_inside_allowed_root(tmp_path: Path):
+    html_path = _build_two_chapter_book(tmp_path)
+    new_img = tmp_path / "replacement.png"
+    new_img.write_bytes(_PNG_BYTES)
+
+    client = create_app(str(html_path)).test_client()
+    resp = client.post("/api/images/1/replace", json={"path": str(new_img)})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["success"] is True
+
+
+def test_add_image_to_section_rejects_path_outside_allowed_roots(tmp_path: Path):
+    """/api/images/serve·.../replace와 같은 화이트리스트가 이 엔드포인트엔
+    빠져 있던 버그(실사용 재현·확인됨) — exists()만 보고 book 디렉터리 밖
+    임의 파일(예: ~/.ssh/id_rsa)을 "추가 이미지"로 등록해, 저장 시 그 파일을
+    base64로 그대로 최종 HTML에 박아 넣는(image_to_data_uri()는 포맷 검증 없이
+    원문 바이트를 그대로 읽는다) 임의 파일 읽기로 이어졌다."""
+    html_path = _build_two_chapter_book(tmp_path)
+    outside = tmp_path.parent / "secret_outside.txt"
+    outside.write_text("TOP SECRET CONTENT THAT SHOULD NEVER LEAK")
+    try:
+        client = create_app(str(html_path)).test_client()
+        resp = client.post("/api/sections/chapter-1/images", json={"path": str(outside)})
+
+        assert resp.status_code == 403
+
+        save_resp = client.post("/api/save")
+        saved_path = Path(save_resp.get_json()["path"])
+        assert "TOP SECRET" not in saved_path.read_text(encoding="utf-8")
+    finally:
+        outside.unlink()
+
+
+def test_add_image_to_section_allows_file_inside_allowed_root(tmp_path: Path):
+    html_path = _build_two_chapter_book(tmp_path)
+    new_img = tmp_path / "addition.png"
+    new_img.write_bytes(_PNG_BYTES)
+
+    client = create_app(str(html_path)).test_client()
+    resp = client.post("/api/sections/chapter-1/images", json={"path": str(new_img)})
+
+    assert resp.status_code == 200
+    assert resp.get_json()["success"] is True
+
+
 # ---------------------------------------------------------------------- #
 #  섹션 CRUD
 # ---------------------------------------------------------------------- #

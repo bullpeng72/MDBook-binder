@@ -67,6 +67,16 @@ def test_no_false_positive_for_remote_or_data_uri_images(tmp_path: Path):
     assert result.missing_images == []
 
 
+def test_no_false_positive_for_file_uri_images(tmp_path: Path):
+    """html_book.py/pdf_book.py는 file://를 건너뛰고 실제로 임베드하는데,
+    check만 스킵 목록에서 빠뜨려 "누락"으로 오탐하던 버그(실사용 재현)."""
+    _write(tmp_path, "chapter.md", "# 챕터\n\n![절대경로](file:///tmp/does-not-exist.png)\n")
+
+    result = check_corpus(tmp_path)
+
+    assert result.missing_images == []
+
+
 def test_zero_chapters_is_flagged_as_a_problem(tmp_path: Path):
     """빈 코퍼스는 build html/pdf가 즉시 실패하는 조건이므로, "빌드 전에
     미리 잡는다"는 check의 취지대로 ✅ 문제 없음이 아니라 경고로 나와야

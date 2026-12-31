@@ -163,15 +163,17 @@ _PAGE_NUMBER_MARGIN_FRAC = 0.1
 # 일은 없다.
 _HEADING_SENTINEL = "\x01HEADING\x01"
 _HEADING_LINE_RE = re.compile(rf"^{re.escape(_HEADING_SENTINEL)}\s+\S", re.MULTILINE)
-# clean_paragraphs()가 _HEADING_SENTINEL을 실제 "## " 마크다운으로 바꾼
-# 뒤, import_pdf()가 "헤딩이 하나라도 감지됐는가"를 최종 결과물에서
-# 확인할 때 쓴다(그 시점엔 센티널이 이미 사라지고 진짜 "## "만 남는다).
-_MD_H2_RE = re.compile(r"^##\s+\S", re.MULTILINE)
-# split_body_into_chapters()가 물리적 분할 시 각 챕터 제목 텍스트를 캡처하는
-# 데 쓴다 — _MD_H2_RE와 같은 마커를 보되 제목 문자열도 함께 뽑아야 해서
-# 그룹을 추가한 별도 패턴이다(하나로 합치면 "존재 여부만 확인" 용도인
-# _MD_H2_RE의 단순함이 깨진다).
+# clean_paragraphs()가 _HEADING_SENTINEL을 실제 "## " 마크다운으로 바꾼 뒤,
+# split_body_into_chapters()가 물리적 분할 시, import_pdf()가 "헤딩이 하나라도
+# 감지됐는가"를 최종 결과물에서 확인할 때(그 시점엔 센티널이 이미 사라지고
+# 진짜 "## "만 남는다) 각각 쓴다 — 제목 텍스트도 함께 뽑아야 해서 그룹을
+# 포함한다(둘 다 _heading_matches_outside_fences()를 거쳐 코드펜스 안은 제외됨).
 _MD_H2_CAPTURE_RE = re.compile(r"^##\s+(.+)$", re.MULTILINE)
+# _heading_matches_outside_fences()가 ``` 펜스 코드 블록을 추적하는 데 쓴다.
+# chapter_split.py의 find_heading_boundaries()와 같은 이유로 필요하다 —
+# clean_paragraphs()가 만드는 본문은 blockquote 펜스나 @@HTML_START@@ 블록을
+# 쓰지 않으므로(이 둘은 mdbook-authoring 저작 규칙 전용) 일반 ``` 펜스만 본다.
+_FENCE_LINE_RE = re.compile(r"^```")
 # slugify_chapter_title()이 파일명에 안전하지 않은 문자를 "_"로 바꾸는 데
 # 쓴다. 파이썬 3의 `\W`는 유니코드 인식이라 한글(가-힣)·라틴 문자·숫자·"_"는
 # 이미 `\w`로 보존되고, 공백·구두점·"/"·":" 등 파일시스템에 문제가 될 수
@@ -1275,6 +1277,33 @@ def slugify_chapter_title(text: str, *, max_len: int = 40) -> str:
     return slug or "untitled"
 
 
+def _heading_matches_outside_fences(body: str) -> list[re.Match]:
+    """body에서 ``` 코드 펜스 블록 밖에 있는 "## " 헤딩 매치만 반환한다(순수 함수).
+
+    extract_pdf_text()가 모노스페이스 폰트 구간을 ``` 펜스로 감싸고
+    (_rows_to_text() 참고), 그 안에 원문 그대로 "## "로 시작하는 줄이 있으면
+    (마크다운 문법을 설명/인용하는 PDF 등에서 드물지 않다) split_body_into_chapters()/
+    import_pdf()의 "## " 탐지가 그 줄까지 챕터 경계로 오인해 펜스 한가운데서
+    챕터를 잘라버렸다(실사용 재현·확인됨 — 닫는 펜스 없는 챕터와, 코드 안
+    문자열이 챕터 제목이 되는 결과로 이어짐). chapter_split.py의
+    find_heading_boundaries()가 build html/pdf 경로에서 이미 펜스 블록을
+    피하는 것과 같은 보호를 여기서도 적용한다.
+    """
+    in_fence = False
+    fence_by_line: list[bool] = []
+    for line in body.split("\n"):
+        if _FENCE_LINE_RE.match(line):
+            fence_by_line.append(in_fence)
+            in_fence = not in_fence
+        else:
+            fence_by_line.append(in_fence)
+    return [
+        m
+        for m in _MD_H2_CAPTURE_RE.finditer(body)
+        if not fence_by_line[body.count("\n", 0, m.start())]
+    ]
+
+
 def split_body_into_chapters(body: str, *, doc_title: str) -> list[tuple[str, str]]:
     """감지된 "## " 경계로 본문을 (챕터 제목, 챕터 내용) 목록으로 쪼갠다(순수 함수).
 
@@ -1288,7 +1317,7 @@ def split_body_into_chapters(body: str, *, doc_title: str) -> list[tuple[str, st
     반환한다 — 호출부(import_pdf())는 보통 헤딩이 감지됐을 때만 이 함수를
     부르지만, 독립적으로 호출돼도 안전하게 동작해야 한다.
     """
-    matches = list(_MD_H2_CAPTURE_RE.finditer(body))
+    matches = _heading_matches_outside_fences(body)
     if not matches:
         return [(doc_title, body)]
 
@@ -1362,7 +1391,7 @@ def import_pdf(
 
     stem = title or pdf_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
-    has_headings = bool(_MD_H2_RE.search(body))
+    has_headings = bool(_heading_matches_outside_fences(body))
 
     if split_files and has_headings:
         chapters = split_body_into_chapters(body, doc_title=stem)

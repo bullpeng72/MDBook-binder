@@ -13,7 +13,9 @@ from html import escape as _html_escape
 from html import unescape as _html_unescape
 
 import markdown as md_lib
+from markdown.extensions.toc import slugify_unicode
 
+from mdbook_binder.manifest import dedupe_suffix
 from mdbook_binder.mermaid_wrap import auto_wrap_long_labels
 
 # translation.py도 재사용한다 — 번역 전 "손대면 안 되는" 블록을 가리는 경계와
@@ -82,7 +84,12 @@ def md_to_html(text: str, tip_pattern: re.Pattern) -> str:
 
     converter = md_lib.Markdown(
         extensions=["fenced_code", "tables", "toc", "attr_list", "def_list", "nl2br", "sane_lists"],
-        extension_configs={"toc": {"permalink": False}},
+        # slugify 기본값은 ASCII 전용(markdown.extensions.toc.slugify)이라 한글
+        # 전용 헤딩은 빈 문자열로 깎여 toc 확장의 폴백인 "_1", "_2"...로
+        # 떨어진다(실사용 재현·확인됨) — 비ASCII 스크립트를 위해 라이브러리가
+        # 함께 제공하는 slugify_unicode로 바꿔 "이-장의-결론"처럼 의미 있는
+        # id가 나오게 한다.
+        extension_configs={"toc": {"permalink": False, "slugify": slugify_unicode}},
     )
     html = converter.convert(text)
 
@@ -139,6 +146,26 @@ def md_to_html(text: str, tip_pattern: re.Pattern) -> str:
     html = re.sub(r"(</table>)", r"\1</div>", html)
 
     return html
+
+
+def dedupe_heading_ids(html_body: str, seen: dict[str, int]) -> str:
+    """챕터를 넘나드는 소제목(h1~h6) id 충돌을 막는다.
+
+    toc 확장의 자체 중복-id 방지(`used_ids`)는 `Markdown()` 인스턴스 하나의
+    생애주기에서만 작동하는데, md_to_html()은 챕터 파일마다 새 인스턴스를
+    만들어 이 추적이 챕터 경계를 넘지 못한다 — 여러 장이 "이 장의 결론" 같은
+    같은 소제목을 쓰면, 한 HTML로 합쳐졌을 때 그 id가 장 수만큼 중복된다.
+    html_book.py의 섹션 id 중복 방지(_dedupe_slug)와 같은 seen 딕셔너리를
+    공유해서 호출해야, 소제목 id가 다른 챕터의 섹션 id와도 충돌하지 않는다
+    (한 HTML 문서 안에서 id는 종류와 무관하게 전부 같은 네임스페이스다).
+    """
+
+    def _replace(m: re.Match) -> str:
+        tag, slug = m.group(1), m.group(2)
+        suffix = dedupe_suffix(slug, seen)
+        return f'<{tag} id="{slug}{suffix}"' if suffix else m.group(0)
+
+    return re.sub(r'<(h[1-6]) id="([^"]*)"', _replace, html_body)
 
 
 def demote_headings(html: str) -> str:

@@ -27,18 +27,49 @@ import yaml
 
 _K = TypeVar("_K", bound=Hashable)
 
-_ROMAN = {
-    "I": 1,
-    "II": 2,
-    "III": 3,
-    "IV": 4,
-    "V": 5,
-    "VI": 6,
-    "VII": 7,
-    "VIII": 8,
-    "IX": 9,
-    "X": 10,
-}
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+_INT_TO_ROMAN_TABLE = [
+    (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+    (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+    (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+]
+
+
+def _roman_to_int(s: str) -> int | None:
+    """로마 숫자 문자열을 정수로 변환한다(순수 함수). 못 읽으면 None.
+
+    이전에는 I~X(10)까지만 담은 조견표를 썼는데, Part XI 이상은 전부 같은
+    보정값(99)으로 묶여 그 파트들끼리의 상대 순서가 디렉터리 순회 순서에
+    좌우됐다(실사용 재현 — Agent-Evaluator가 Part XIII까지 있는 코퍼스를
+    빌드하려고 build_preview.py에서 이 표를 몽키패치로 우회해야 했던 바로
+    그 문제). 조견표 대신 일반 변환 규칙을 쓰면 Part가 몇 개든 안전하다.
+    """
+    if not s:
+        return None
+    total = 0
+    prev = 0
+    for ch in reversed(s):
+        v = _ROMAN_VALUES.get(ch)
+        if v is None:
+            return None
+        total += v if v >= prev else -v
+        prev = max(prev, v)
+    return total
+
+
+def _int_to_roman(n: int) -> str | None:
+    """정수를 로마 숫자 문자열로 변환한다(순수 함수) — _roman_to_int의 역함수.
+
+    part_no가 순수 숫자("1|기초|...")로 오고 실제 디렉터리는 로마숫자
+    (Part_I_...)로 명명되는 Book-forge 관례를 매칭하기 위해 쓰인다.
+    """
+    if n <= 0:
+        return None
+    result = []
+    for value, numeral in _INT_TO_ROMAN_TABLE:
+        count, n = divmod(n, value)
+        result.append(numeral * count)
+    return "".join(result)
 
 # 관대한 기본값 — 코퍼스가 명시하지 않아도 흔한 관리용 문서는 자동 제외.
 # 그래도 걸러지지 않는 파일이 있으면 book.yaml의 exclude로 보완한다.
@@ -305,15 +336,12 @@ def _from_toc_manifest(root: Path, manifest_path: Path) -> list[ChapterFile] | N
     return result or None
 
 
-_INT_TO_ROMAN = {v: k for k, v in _ROMAN.items()}
-
-
 def _find_chapter_file(root: Path, part_no: str, chapter_no: str) -> Path | None:
     # 매니페스트의 part_no는 순수 숫자("1|기초|...")지만, 실제 디렉토리는
     # Book-forge 스캐폴딩 관례상 로마숫자(Part_I_...)로 명명된다 — 숫자/로마숫자
     # 둘 다 매칭 대상에 넣어야 한다.
     numeral_alts = [re.escape(part_no)]
-    if part_no.isdigit() and (roman := _INT_TO_ROMAN.get(int(part_no))):
+    if part_no.isdigit() and (roman := _int_to_roman(int(part_no))):
         numeral_alts.append(roman)
     part_re = re.compile(rf"Part_?0*(?:{'|'.join(numeral_alts)})\D")
 
@@ -365,7 +393,7 @@ def _detect_part_chapter_convention(
         # 못 보므로 명시적으로 단언한다.
         m = _PART_DIR_RE.match(d.name)
         assert m is not None
-        return _ROMAN.get(m.group(1), 99)
+        return _roman_to_int(m.group(1)) or 99
 
     top_level = [
         f for f in sorted(root.glob("*.md"), key=_natural_sort_key) if not _is_excluded(f, exclude)

@@ -31,7 +31,13 @@ from mdbook_binder.mermaid_prerender import (
     mermaid_label_css,
     prerender_mermaid,
 )
-from mdbook_binder.render import demote_headings, extract_h1_text, md_to_html, tip_start_pattern
+from mdbook_binder.render import (
+    dedupe_heading_ids,
+    demote_headings,
+    extract_h1_text,
+    md_to_html,
+    tip_start_pattern,
+)
 from mdbook_binder.theme import theme_css
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -187,6 +193,11 @@ def build_html(
             html_body = _embed_images_as_data_uri(html_body, chap.path.parent, missing_images)
 
             sid = _dedupe_slug(_section_id(chap.path, html_body, config), seen_slugs)
+            # 섹션 id(sid)와 같은 seen_slugs를 공유해, 챕터 안의 소제목(h1~h6)
+            # id도 다른 챕터의 섹션 id·소제목 id와 충돌하지 않게 한다 — 여러
+            # 장이 "이 장의 결론" 같은 동일한 소제목을 쓰는 경우가 전형적인
+            # 재현 사례다(render.dedupe_heading_ids 참고).
+            html_body = dedupe_heading_ids(html_body, seen_slugs)
             title_text = extract_h1_text(html_body) or chap.path.stem
             # 한 파일이 여러 섹션으로 쪼개져도, 그 파일을 가리키는 상호참조
             # 앵커는 첫 조각(진입점)으로만 연결한다 — _rewrite_internal_links()

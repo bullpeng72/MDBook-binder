@@ -49,7 +49,10 @@ def check_corpus(root: Path, config: BookConfig | None = None) -> CheckResult:
 
         for img_match in _IMG_SRC_RE.finditer(raw):
             src = img_match.group(1)
-            if src.startswith(("http://", "https://", "data:", "#")):
+            # html_book.py/pdf_book.py의 실제 임베드 로직과 같은 스킵 목록을
+            # 써야 한다 — file://이 빠지면 실제 빌드는 멀쩡한데 check만
+            # "누락 이미지"로 오탐한다(실사용 재현·확인됨).
+            if src.startswith(("http://", "https://", "data:", "file://", "#")):
                 continue
             abs_path = (chap.path.parent / src).resolve()
             if not abs_path.is_file():
